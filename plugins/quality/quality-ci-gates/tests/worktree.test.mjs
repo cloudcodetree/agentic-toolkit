@@ -2,7 +2,7 @@
 // pull request runs the installed push gate with a stand-in reviewer and a stand-in gh.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { BIN, env, git, PLUGIN, put, repo, run, standIns, tempDir } from './helpers.mjs';
@@ -36,6 +36,17 @@ test('setup: shared folders are linked, listed files copied; --check agrees; the
   assert.equal(gw(w, ['setup', '--check']).code, 0);
   assert.equal(git(w, 'status', '--porcelain'), '', 'the link is ignored, so status stays clean');
   assert.match(gw(dir, ['setup']).out, /main checkout: nothing to link/);
+});
+
+test('setup: a linked folder git does not ignore is named, with the fix', () => {
+  const dir = project();
+  put(dir, '.gitignore', 'node_modules/\n.claude/worktrees\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'slash');
+  const w = wt(dir, 'slash');
+  const r = gw(w, ['setup']);
+  assert.match(r.out, /node_modules is linked but git does not ignore it.*add "node_modules" without a trailing slash/);
+  put(w, '.gitignore', 'node_modules\n.claude/worktrees\n');
+  assert.doesNotMatch(gw(w, ['setup']).out, /does not ignore/);
 });
 
 test('setup: a .worktreeinclude entry that leaves the main checkout is refused and named', () => {
@@ -143,6 +154,9 @@ test('land: merged by pull request only on the gate\'s own pass line for this co
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /1 commit\(s\) from worktree-e merged/);
   assert.equal(git(dir, 'rev-parse', 'main'), git(w, 'rev-parse', 'HEAD'), 'the main checkout followed');
+  assert.match(r.out, /remote branch worktree-e deleted/);
+  assert.equal(spawnSync('git', ['--git-dir', origin, 'rev-parse', '--verify', '-q', 'refs/heads/worktree-e'], { env: env() }).status, 1, 'the merged branch is gone from the remote');
+  assert.equal(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/worktree-e'], { cwd: dir, env: env() }).status, 1, 'and from the tracking refs');
 });
 
 test('remove: uncommitted work and unlanded branches are kept; landed ones go', () => {
@@ -175,6 +189,26 @@ test('sweep: only idle worktrees whose branch main already holds', () => {
   assert.match(r.out, /swept idle/);
   assert.ok(!existsSync(idle));
   assert.ok(existsSync(fresh) && existsSync(busy));
+});
+
+test('sweep: a worktree whose folder was deleted loses its record; its branch goes only when main holds it', () => {
+  const dir = project();
+  const landed = wt(dir, 'landed');
+  const unlanded = wt(dir, 'unlanded');
+  put(unlanded, 'x.txt', 'x\n'); git(unlanded, 'add', '-A'); git(unlanded, 'commit', '-q', '-m', 'unlanded');
+  git(dir, 'branch', 'feature-x');
+  const elsewhere = path.join(path.dirname(dir), 'sibling-wt');
+  git(dir, 'worktree', 'add', '-q', '-b', 'worktree-sibling', elsewhere);
+  for (const w of [landed, unlanded, elsewhere]) rmSync(w, { recursive: true, force: true });
+  const r = gw(dir, ['sweep']);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1, 'only the main checkout is listed');
+  assert.match(r.out, /3 worktree record\(s\) for deleted folders cleared/);
+  const has = (b) => spawnSync('git', ['rev-parse', '--verify', '-q', `refs/heads/${b}`], { cwd: dir, env: env() }).status === 0;
+  assert.ok(!has('worktree-landed') && !has('worktree-sibling'), 'landed session branches go');
+  assert.ok(has('worktree-unlanded'), 'a branch with commits main lacks stays');
+  assert.ok(has('feature-x'), 'a branch without the session prefix is never touched');
+  assert.match(r.out, /branch worktree-unlanded kept/);
 });
 
 const HOOK = path.join(PLUGIN, 'hooks/worktree-start.sh');

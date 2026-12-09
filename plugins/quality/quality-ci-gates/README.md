@@ -25,7 +25,7 @@ claude plugin install quality-ci-gates@agentic-toolkit
 | `gate-dep-merge` | bin | Whether CI may merge a green Dependabot update. |
 | `gate-autopush` | bin | Opt-in batched autopush through the gate after each commit. |
 | `gate-status` | bin | The gate's last outcomes and skipped reviews; `--flush` pushes now. |
-| `gate-worktree` | bin | `setup`, `land`, `land --local`, `remove`, `sweep` for session worktrees. |
+| `gate-worktree` | bin | `setup`, `land`, `land --local`, `remove`, `sweep` for session worktrees. `land` deletes the merged remote branch. `sweep` also clears records of deleted worktree folders and deletes landed session branches. |
 | `gate-doctor` | bin | Whether this checkout can run its gates. Installs nothing. |
 | `gate-ci-pause` | bin | Turn the repository's workflows off for a while and back on exactly as they were. |
 | `templates/dot-githooks/` | template | `pre-commit`, `commit-msg`, `pre-push`, `post-commit`, `post-merge` and `find-gates`, which locates the scripts. |
