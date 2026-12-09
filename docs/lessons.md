@@ -2,7 +2,7 @@
 kind: lessons
 owner: maintainer
 status: current
-last_verified: 2026-12-06
+last_verified: 2026-12-09
 ---
 
 # Lessons
@@ -20,6 +20,18 @@ Entry shape:
 - **Lesson:** the general rule, written so it applies next time.
 - **Changed:** the spoke, rule, check or test that now carries it, as a link.
 ```
+
+## 2026-12-09: A cleared temp folder took ten worktrees with it
+
+- **What happened:** Ten project migrations ran in worktrees inside a session temp folder. The folder was cleared overnight. The branches survived, but git still listed each one as checked out in a missing folder, so none could be checked out again until the records were pruned by hand.
+- **Lesson:** A worktree goes under the repo's own `.claude/worktrees/`, never a temp folder. A tool that sweeps worktrees must also clear records of deleted folders.
+- **Changed:** [Worktrees](CLAUDE-CODE.md#worktrees) and a CLAUDE.md rule. `gate-worktree sweep` in [quality-ci-gates](../plugins/quality/quality-ci-gates/README.md) now prunes those records and deletes landed session branches.
+
+## 2026-12-09: A trailing slash in .gitignore misses a linked folder
+
+- **What happened:** A worktree linked `node_modules` to the main checkout. `.gitignore` said `node_modules/`, which matches only a folder, so the link showed as untracked.
+- **Lesson:** A path a worktree links must be ignored without a trailing slash.
+- **Changed:** This repo's `.gitignore`, and `gate-worktree setup` now names a linked path git does not ignore.
 
 ## 2026-12-09: A grep for private names missed private details
 

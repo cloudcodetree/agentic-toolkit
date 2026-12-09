@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 .DS_Store
 *.log
 __pycache__/
@@ -8,8 +8,9 @@ __pycache__/
 !.env.example
 
 # Machine-local
-tools/harvest/.data/
+tools/harvest/.data
 .remember/
 .claude/settings.local.json
 .claude/quality-guardrails-state/
+.claude/worktrees/
 CLAUDE.local.md

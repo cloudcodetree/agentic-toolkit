@@ -2,7 +2,7 @@
 kind: topic
 owner: maintainer
 status: current
-last_verified: 2026-12-06
+last_verified: 2026-12-09
 sources: []
 ---
 
@@ -14,7 +14,7 @@ This repo runs on its own plugins. No agent or hook is copied into `.claude/`.
 
 ## What is enabled
 
-`.claude/settings.json` enables four plugins from this repo's marketplace, at project scope. They load straight from `plugins/`, so an edit to a plugin applies on the next session.
+`.claude/settings.json` enables five plugins from this repo's marketplace, at project scope. They load straight from `plugins/`, so an edit to a plugin applies on the next session.
 
 | Plugin | What it gives this repo |
 |---|---|
@@ -22,12 +22,27 @@ This repo runs on its own plugins. No agent or hook is copied into `.claude/`.
 | `engineering-feature-delivery` | `planner`, `architect`, `debugger`, `test-writer` and the builder agents |
 | `quality-code-review` | `code-reviewer`, `security-reviewer`, `adversarial-reviewer`, `qa-verifier`, `frontend-reviewer` |
 | `project-knowledge-base` | The wiki in `docs/`: `kb-check`, `kb-index`, the decision and lesson skills, and a short brief of open actions at session start |
+| `quality-ci-gates` | Its session-start hook links `node_modules` and the harvest data into a worktree and sweeps landed ones. Its git hooks are in `.githooks/` and run once a clone sets `core.hooksPath` |
 
 On a new machine, add the marketplace once:
 
 ```
 claude plugin marketplace add <path to your clone of this repository>
 ```
+
+## Worktrees
+
+Every change is made in its own worktree under `.claude/worktrees/`, on a branch named `worktree-<name>`. Start one with `claude -w <name>`, or the EnterWorktree tool from a running session. Commit there, never in the main checkout.
+
+Land it as now: push the branch, open a pull request, merge. Then remove the worktree with `gate-worktree remove <path>`, or let the sweep do it.
+
+At each session start in the main checkout, the sweep:
+
+- removes a worktree whose branch main holds and that sat idle 12 hours;
+- clears the record of a worktree whose folder was deleted without git;
+- deletes each `worktree-` branch with no worktree that main already holds.
+
+A branch with commits main lacks is kept and named. A worktree in a temp folder is lost when the folder is cleared, so never put one there.
 
 ## Guards
 

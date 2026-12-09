@@ -12,7 +12,7 @@ Back to the [hub](HOME.md).
 
 | Page | Status | Owner | Last verified |
 |---|---|---|---|
-| [Using Claude Code in this project](CLAUDE-CODE.md) | current | maintainer | 2026-12-06 |
+| [Using Claude Code in this project](CLAUDE-CODE.md) | current | maintainer | 2026-12-09 |
 | [Governance](ENTERPRISE.md) | current | maintainer | 2026-12-06 |
 | [Recommended Claude Code plugins & MCP servers](RECOMMENDATIONS.md) | current | maintainer | 2026-12-06 |
 | [Lessons from building and reviewing hooks](research/reference/hook-lessons.md) | current | maintainer | 2026-12-06 |
@@ -38,13 +38,13 @@ Back to the [hub](HOME.md).
 
 | Page | Entries | Newest |
 |---|---|---|
-| [Decision log](decisions.md) | 8 | 2026-12-09 |
+| [Decision log](decisions.md) | 9 | 2026-12-09 |
 
 ## Lessons
 
 | Page | Entries | Newest |
 |---|---|---|
-| [Lessons](lessons.md) | 9 | 2026-12-09 |
+| [Lessons](lessons.md) | 11 | 2026-12-09 |
 
 ## Unverified claims
 
