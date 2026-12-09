@@ -14,7 +14,9 @@ function locator({ visible = true, hit = true, gone = false } = {}) {
     async isVisible() { return visible; },
     evaluate(_fn, _arg, options) {
       if (!gone) return Promise.resolve(hit);
-      return new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout exceeded')), options?.timeout ?? PLAYWRIGHT_WAIT_MS).unref());
+      // A ref'd timer, as Playwright's open connection holds the process: on Node 22 an unref'd one
+      // leaves the loop empty, and the runner cancels the test.
+      return new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout exceeded')), options?.timeout ?? PLAYWRIGHT_WAIT_MS));
     },
     async boundingBox() { return { x: 0, y: 0, width: 10, height: 10 }; },
     async click(options) { state.clicks += options?.clickCount ?? 1; },
