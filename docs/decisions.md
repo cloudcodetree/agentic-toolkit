@@ -2,7 +2,7 @@
 kind: decisions
 owner: maintainer
 status: current
-last_verified: 2026-12-07
+last_verified: 2026-12-09
 ---
 
 # Decision log
@@ -10,6 +10,13 @@ last_verified: 2026-12-07
 Back to the [hub](HOME.md).
 
 Newest first. One entry per decision: a direction chosen, a direction reversed, or a constraint found. An entry is never edited after the fact. A reversal is a new entry that names the one it replaces.
+
+## 2026-12-09: Every change gets its own worktree, swept when landed
+
+- **Decision:** Work in this repo happens in session worktrees under `.claude/worktrees/`, using the repo's own `quality-ci-gates` plugin. Its session-start sweep removes landed worktrees, clears records of deleted ones and deletes landed session branches. Landing goes by pull request and merge.
+- **Why:** Sessions shared the main checkout, and worktrees left in a temp folder were lost without cleanup. The repo should use what it ships.
+- **Instead of:** Branches switched in the main checkout, and worktrees in temp folders cleaned by hand.
+- **Status:** active
 
 ## 2026-12-09: Go public from a fresh repository, under MIT
 
