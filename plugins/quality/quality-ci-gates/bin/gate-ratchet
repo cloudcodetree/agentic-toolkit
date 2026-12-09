@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Baselines that may only shrink: function length, pattern counts.
+// Usage and exit codes: lib/gate-ratchet.mjs.
+import('./lib/gate-ratchet.mjs').then((m) => m.cli(process.argv.slice(2)));

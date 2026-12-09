@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "paths": {
+      "@platform/*": ["./host/*"],
+      "@shared/core": ["../../libs/core/src/index.ts"],
+      "@shared/host": ["../../libs/host/src/index.ts"],
+      "@shared/services": ["../../libs/services/src/index.ts"],
+      "@shared/ui": ["../../libs/ui/src/index.ts"],
+      "@shared/i18n": ["../../libs/i18n/src/t.ts"]
+    }
+  },
+  "include": ["src", "host", "../../libs/*/src"]
+}

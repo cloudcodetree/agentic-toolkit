@@ -1,0 +1,8 @@
+{
+  "name": "quality-ci-gates",
+  "version": "0.2.0",
+  "description": "Git hooks and CI checks that stop bad commits and pushes: secrets, licences, untested changes, code that grows too long, plus an AI review before every push, and a separate worktree for every Claude session.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

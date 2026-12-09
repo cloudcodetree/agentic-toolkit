@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// xplat-env: the environments table (dev, beta, prod), the environment a build is for, whether a
+// built artifact is that environment's app, and whether a generated native project is stale.
+// Run `xplat-env` with no arguments for usage.
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'env.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-init: copy the starter website into a folder, with the sections you choose, and
+// optionally the edge hosting files. Never overwrites a file. Run with --help for options.
+import('./lib/init.mjs').then((m) => m.cli(process.argv.slice(2)));

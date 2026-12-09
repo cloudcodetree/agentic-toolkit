@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Dependency licences against an allowlist, and a third-party notices file.
+// Usage and exit codes: lib/gate-licences.mjs.
+import('./lib/gate-licences.mjs').then((m) => m.cli(process.argv.slice(2)));

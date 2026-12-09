@@ -1,0 +1,15 @@
+## Why static
+
+A static export has nothing to patch at runtime and costs close to nothing to host. Every page is a file, so any static host can serve it.
+
+## What it checks
+
+| Check | Stops |
+|---|---|
+| Content | Broken index entries, missing files, duplicate topics |
+| Security policy | An origin the site loads but the policy blocks |
+| Build variant | A preview build, or a draft page, reaching production |
+
+<Callout tone="note">
+Write-ups like this one are MDX files in `content/projects/`. A project without one still shows on the projects page.
+</Callout>

@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Batched autopush through the push gate, from the post-commit hook.
+// Usage and exit codes: lib/gate-autopush.mjs.
+import('./lib/gate-autopush.mjs').then((m) => m.cli(process.argv.slice(2)));

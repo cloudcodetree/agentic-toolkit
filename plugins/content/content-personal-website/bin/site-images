@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-images: resize and convert images to bounded JPEGs without location metadata, and
+// check the images a site already ships against a size budget. Run with no arguments for usage.
+import('./lib/images.mjs').then((m) => m.cli(process.argv.slice(2)));

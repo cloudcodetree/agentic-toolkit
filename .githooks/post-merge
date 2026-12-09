@@ -1,0 +1,20 @@
+#!/bin/bash
+# post-merge: after a pull or merge. A lockfile the merge changed gets its install, so dependencies
+# never lag the code that imports them. A shared (linked) node_modules is named, not installed: an
+# install there would replace another checkout's packages. Edit INSTALL for your package manager.
+# Then the same autopush as post-commit, since git merge fires post-merge, not post-commit.
+# Never fails: a hook cannot undo a merge.
+set -u
+LOCKFILE=package-lock.json
+INSTALL="npm ci --no-audit --no-fund"
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+if [ -f "$root/$LOCKFILE" ] && git rev-parse -q --verify ORIG_HEAD >/dev/null \
+    && ! git diff --quiet ORIG_HEAD HEAD -- "$LOCKFILE"; then
+    if [ -L "$root/node_modules" ]; then
+        echo "[post-merge] $LOCKFILE changed: node_modules here is shared, run the install in the checkout that owns it"
+    else
+        echo "[post-merge] $LOCKFILE changed: $INSTALL"
+        (cd "$root" && $INSTALL) || echo "[post-merge] the install failed (above): run it again in $root"
+    fi
+fi
+exec "$(dirname "$0")/post-commit"

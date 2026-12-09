@@ -1,0 +1,21 @@
+{
+  "appName": "the web app",
+  "dir": "e2e",
+  "port": 4173,
+  "baseRef": "origin/main",
+  "sourceGlobs": ["src/**"],
+  "sizes": {
+    "phone": { "width": 390, "height": 844, "touch": true },
+    "landscape": { "width": 844, "height": 390, "touch": true },
+    "wide": { "width": 1440, "height": 900 }
+  },
+  "targets": {
+    "local": { "serve": "dist", "build": "npm run build" }
+  },
+  "browserArgs": ["--mute-audio"],
+  "permissions": [],
+  "initScripts": ["init.js"],
+  "standin": "standin.mjs",
+  "canary": { "steps": [] },
+  "judge": { "model": "sonnet", "jobs": 4, "rules": "judge-rules.md" }
+}

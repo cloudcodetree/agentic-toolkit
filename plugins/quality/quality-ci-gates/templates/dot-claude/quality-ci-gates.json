@@ -1,0 +1,18 @@
+{
+  "main_branch": "main",
+  "remote": "origin",
+  "secrets": { "enabled": true, "extra_patterns": [], "allow_paths": [] },
+  "content": {
+    "forbidden_paths": ["CLAUDE.local.md", ".claude/settings.local.json"],
+    "presets": [],
+    "rules": []
+  },
+  "message": { "strip_ai_attribution": false, "require_trailer": [], "together": [] },
+  "headers": { "text": "" },
+  "ratchets": [],
+  "pre_commit": { "commands": [] },
+  "pre_push": { "commands": [], "commands_when": [] },
+  "review": { "enabled": true, "model": "sonnet", "strong_model": "opus", "strong_paths": [] },
+  "autopush": { "enabled": false, "delay_minutes": 15 },
+  "worktree": { "session_start": false, "main_checkout_commits": "allow", "link": [] }
+}

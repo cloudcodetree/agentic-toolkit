@@ -1,0 +1,8 @@
+{
+  "name": "engineering-realtime-audio",
+  "version": "0.1.0",
+  "description": "Review audio and music app code: real-time safety, signal-processing correctness, click-free controls and stage-ready usability.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

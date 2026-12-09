@@ -1,0 +1,124 @@
+{
+  "name": "agentic-toolkit",
+  "owner": {
+    "name": "Chris Harper"
+  },
+  "metadata": {
+    "description": "Claude Code plugins organized by function: guardrails, engineering, review, product, legal, content, data and more.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "business-legal",
+      "source": "./plugins/business/business-legal",
+      "description": "Check a feature, data source or contract for legal risk, build compliance into the code, and state legal rules and deadlines accurately.",
+      "version": "0.1.0",
+      "category": "business"
+    },
+    {
+      "name": "business-startup-team",
+      "source": "./plugins/business/business-startup-team",
+      "description": "A virtual product team for a startup or side project: product manager, designer, growth, sales, customer success, analytics and finance, with specs, pricing, launch plans and standups.",
+      "version": "0.1.0",
+      "category": "business"
+    },
+    {
+      "name": "content-ai-video",
+      "source": "./plugins/content/content-ai-video",
+      "description": "Make a short film or video with AI image and video generators: script, storyboard, consistent characters, keyframes, animation and edit, with continuity and budget checks.",
+      "version": "0.1.0",
+      "category": "content"
+    },
+    {
+      "name": "content-online-course",
+      "source": "./plugins/content/content-online-course",
+      "description": "Turn one goal into a course: a syllabus, researched lessons, and the same lesson adapted to a blog post, a video script and a talk deck.",
+      "version": "0.1.0",
+      "category": "content"
+    },
+    {
+      "name": "content-personal-website",
+      "source": "./plugins/content/content-personal-website",
+      "description": "Build and run a personal website - blog, project portfolio, tutorials and resume - published from Markdown as a fast, secure, cheap static site, with one-command publishing, feeds, search and optional edge hosting.",
+      "version": "0.2.0",
+      "category": "content"
+    },
+    {
+      "name": "engineering-android-device",
+      "source": "./plugins/engineering/engineering-android-device",
+      "description": "Build, install, run and debug your app on a real Android phone from the command line, including wireless pairing.",
+      "version": "0.1.0",
+      "category": "engineering"
+    },
+    {
+      "name": "engineering-cross-platform-app",
+      "source": "./plugins/engineering/engineering-cross-platform-app",
+      "description": "Build one app for iPhone, Android, Mac, Windows, Linux and the web from one codebase, and ship it to the app stores with store-readiness checks.",
+      "version": "0.1.0",
+      "category": "engineering"
+    },
+    {
+      "name": "engineering-data-pipelines",
+      "source": "./plugins/engineering/engineering-data-pipelines",
+      "description": "Pull data from APIs, feeds and websites into one clean schema, legally and politely, and analyse it honestly.",
+      "version": "0.1.0",
+      "category": "engineering"
+    },
+    {
+      "name": "engineering-feature-delivery",
+      "source": "./plugins/engineering/engineering-feature-delivery",
+      "description": "Plan, build, debug and test features: architecture, test-first plans, builder roles, and the loop from spec to working code.",
+      "version": "0.1.0",
+      "category": "engineering"
+    },
+    {
+      "name": "engineering-realtime-audio",
+      "source": "./plugins/engineering/engineering-realtime-audio",
+      "description": "Review audio and music app code: real-time safety, signal-processing correctness, click-free controls and stage-ready usability.",
+      "version": "0.1.0",
+      "category": "engineering"
+    },
+    {
+      "name": "project-ai-setup",
+      "source": "./plugins/project/project-ai-setup",
+      "description": "Set up Claude Code in a new or existing project the right way: a short CLAUDE.md, a safe permission policy and the right plugins, and move a hand-made .claude folder over to plugins.",
+      "version": "0.1.0",
+      "category": "project"
+    },
+    {
+      "name": "project-knowledge-base",
+      "source": "./plugins/project/project-knowledge-base",
+      "description": "Give a project one knowledge base that Claude keeps current: a hub page with status and open actions, one page per topic, a decision log, lessons learned, and research notes with sources that get re-checked.",
+      "version": "0.1.0",
+      "category": "project"
+    },
+    {
+      "name": "quality-ci-gates",
+      "source": "./plugins/quality/quality-ci-gates",
+      "description": "Git hooks and CI checks that stop bad commits and pushes: secrets, licences, untested changes, code that grows too long, plus an AI review before every push, and a separate worktree for every Claude session.",
+      "version": "0.2.0",
+      "category": "quality"
+    },
+    {
+      "name": "quality-code-review",
+      "source": "./plugins/quality/quality-code-review",
+      "description": "Review a change before it merges: code, security, adversarial and QA reviewers with one verdict format, plus whole-project audits.",
+      "version": "0.1.0",
+      "category": "quality"
+    },
+    {
+      "name": "quality-e2e-testing",
+      "source": "./plugins/quality/quality-e2e-testing",
+      "description": "End-to-end test your web app in a real browser from plain JSON scenarios, have Claude judge every checkpoint screenshot, and get one self-contained HTML report with a video of each run.",
+      "version": "0.1.0",
+      "category": "quality"
+    },
+    {
+      "name": "quality-guardrails",
+      "source": "./plugins/quality/quality-guardrails",
+      "description": "Safety hooks for Claude Code: block secrets in files, force-pushes, skipped checks, production config edits and runaway token spend, and show the session state at start.",
+      "version": "0.1.0",
+      "category": "quality"
+    }
+  ]
+}

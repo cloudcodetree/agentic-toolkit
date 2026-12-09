@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// The pre-commit step: main-checkout rule, content scans on the index, the project's quick checks.
+// Usage and exit codes: lib/gate-pre-commit.mjs.
+import('./lib/gate-pre-commit.mjs').then((m) => m.cli(process.argv.slice(2)));

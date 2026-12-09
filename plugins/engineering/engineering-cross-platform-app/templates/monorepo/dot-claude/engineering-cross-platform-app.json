@@ -1,0 +1,57 @@
+{
+  "apps": ["apps/mobile", "apps/desktop", "apps/web"],
+  "hostDir": "host",
+  "libs": ["libs/core", "libs/host", "libs/services", "libs/ui", "libs/i18n"],
+  "boundaries": [
+    {
+      "files": "libs",
+      "forbidPaths": ["apps/"],
+      "why": "shared code never reaches into an app"
+    },
+    {
+      "files": "libs/core",
+      "forbidImports": ["^@platform/", "^@shared/(ui|services)", "^react", "^react-native", "^expo", "^electron", "^@tauri-apps/", "^@capacitor/"],
+      "why": "the core is plain logic: no platform, no UI framework"
+    },
+    {
+      "files": "libs/ui",
+      "forbidImports": ["^@platform/"],
+      "forbidText": ["Platform\\.OS", "process\\.platform", "navigator\\.userAgent"],
+      "why": "a screen asks a capability flag from its services, never the platform"
+    }
+  ],
+  "environments": "config/environments.json",
+  "i18n": {
+    "locales": "libs/i18n/locales",
+    "source": "en",
+    "roots": [
+      { "dir": "libs/ui/src", "namespace": "ui" },
+      { "dir": "libs/services/src", "namespace": "services" },
+      { "dir": "apps", "namespace": "app" }
+    ],
+    "keep": [],
+    "allow": ["^[A-Z0-9_]+$", "^https?://"],
+    "lengthFlag": 2.5
+  },
+  "android": {
+    "permissionsAllow": "config/android-permissions.allow",
+    "pageSize": 16384,
+    "privacyPage": null
+  },
+  "generated": {
+    "apps/mobile/android": ["apps/mobile/package.json", "config/environments.json", "apps/mobile/assets/*.png"],
+    "apps/mobile/ios": ["apps/mobile/package.json", "config/environments.json", "apps/mobile/assets/*.png"]
+  },
+  "bundleScan": { "forbid": [] },
+  "release": {
+    "ref": "origin/main",
+    "shipIgnore": ["docs/", ".claude/", ".github/"],
+    "versionFiles": [
+      { "file": "package.json", "path": "version" },
+      { "file": "apps/mobile/package.json", "path": "version" },
+      { "file": "apps/desktop/package.json", "path": "version" },
+      { "file": "apps/web/package.json", "path": "version" }
+    ],
+    "buildNumberOffset": 0
+  }
+}

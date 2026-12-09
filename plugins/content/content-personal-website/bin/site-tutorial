@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-tutorial: add a draft lesson to the tutorial manifest as the next part of its series and
+// write an MDX stub with TODO markers. Run with --help for options.
+import('./lib/tutorial.mjs').then((m) => m.cli(process.argv.slice(2)));

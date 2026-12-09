@@ -1,0 +1,18 @@
+[
+  {
+    "id": "how-this-site-works",
+    "title": "How this site works",
+    "excerpt": "Posts are Markdown files with one index. A script publishes them, checks them and rebuilds the feeds, so nothing is edited by hand.",
+    "date": "2026-01-15",
+    "tags": ["Web", "Tools"],
+    "readTime": 2
+  },
+  {
+    "id": "hello-world",
+    "title": "Hello, world",
+    "excerpt": "The first post on a new site, and what to expect from it.",
+    "date": "2026-01-08",
+    "tags": ["Notes", "Writing"],
+    "readTime": 1
+  }
+]

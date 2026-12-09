@@ -1,0 +1,14 @@
+#!/bin/bash
+# pre-push: every pushed ref is judged on a worktree of the pushed commit: the scans, the project's
+# checks (pre_push.commands) and the AI review. SKIP_REVIEW=1 skips the checks and the review, never
+# the scans. A gate that cannot run blocks.
+#
+# git runs the hook on disk, never the committed one, so an uncommitted edit to this file governs
+# the push it is part of. Review changes to it on their own merits.
+set -u
+# shellcheck source=find-gates
+. "$(dirname "$0")/find-gates"
+gate gate-pre-push && exit 0
+status=$?
+[ "$status" = 2 ] && echo "[pre-push] BLOCKED: the gate could not run (above)"
+exit 1

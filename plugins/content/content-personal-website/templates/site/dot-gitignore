@@ -1,0 +1,21 @@
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Generated on every build from content/
+public/feed.xml
+public/rss.xml
+public/index.xml
+public/blog/
+public/tutorials/
+public/sitemap.xml
+public/robots.txt
+public/search-index.json
+public/related.json
+
+# Secrets stay out of the repository
+.env
+.env.*
+!.env.example

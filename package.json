@@ -1,0 +1,21 @@
+{
+  "name": "agentic-toolkit",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Monorepo for agentic tooling: Claude Code plugins organized by domain, MCP servers and the tools that maintain them.",
+  "type": "module",
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "pnpm -r test && pnpm test:plugins",
+    "test:plugins": "node --test \"plugins/*/*/tests/*.test.mjs\"",
+    "scan": "node tools/harvest/bin/harvest.mjs scan",
+    "marketplace": "node tools/harvest/bin/harvest.mjs marketplace",
+    "validate:plugins": "node tools/harvest/bin/validate.mjs",
+    "check:public": "node tools/harvest/bin/harvest.mjs public --tree",
+    "hooks": "git config core.hooksPath .githooks"
+  }
+}

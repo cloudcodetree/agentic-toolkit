@@ -1,0 +1,11 @@
+#!/bin/sh
+# Removes what install.sh put in place for @NAME@. Your saved data and settings stay.
+set -eu
+
+id='@ID@'
+file='@FILE@'
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+rm -rf "${HOME:?}/.local/opt/${file:?}"
+rm -f "$data/applications/$id.desktop"
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
+echo '@NAME@ removed'

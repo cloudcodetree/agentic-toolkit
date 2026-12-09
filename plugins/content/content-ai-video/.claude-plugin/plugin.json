@@ -1,0 +1,8 @@
+{
+  "name": "content-ai-video",
+  "version": "0.1.0",
+  "description": "Make a short film or video with AI image and video generators: script, storyboard, consistent characters, keyframes, animation and edit, with continuity and budget checks.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

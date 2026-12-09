@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Every documented mutation switch still turns its test red, on an assertion.
+// Usage and exit codes: lib/gate-mutation.mjs.
+import('./lib/gate-mutation.mjs').then((m) => m.cli(process.argv.slice(2)));

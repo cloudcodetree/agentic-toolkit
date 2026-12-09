@@ -1,0 +1,76 @@
+---
+kind: lessons
+owner: maintainer
+status: current
+last_verified: 2026-12-06
+---
+
+# Lessons
+
+Back to the [hub](HOME.md).
+
+Newest first. A lesson is something learned the hard way: a reviewer finding, a bug that only showed on real hardware or real data, an API that did not behave as documented, a step that cost an hour twice. Each entry names what changed because of it. A lesson that every session must act on also becomes one line in CLAUDE.md.
+
+Entry shape:
+
+```
+## YYYY-MM-DD: short title
+
+- **What happened:** the event, in one or two sentences.
+- **Lesson:** the general rule, written so it applies next time.
+- **Changed:** the spoke, rule, check or test that now carries it, as a link.
+```
+
+## 2026-12-09: A grep for private names missed private details
+
+- **What happened:** before the repo went public, a scan for every private name came back clean across the tree and the history. A full read of all 595 files then found three things it missed. One was a table of private projects under plain-English stand-ins, with their piece counts. Another was example prompts in a plugin that were story beats from a private project, one word changed. The third was a research persona that profiled one specific private product. The history held them too, so the repo went public from a fresh one.
+- **Lesson:** a name list only catches names. Private facts also leak as descriptions, counts and examples carried over from a source. Text from a private source needs its own check, and a reader who knows what "private" means here. And a check must run before a commit exists, because a pushed commit is public for good.
+- **Changed:** [CLAUDE.md](../CLAUDE.md) invariants and [plugin conventions](../plugins/CONVENTIONS.md#generic-by-default) now forbid stand-ins and borrowed examples. `harvest public` refuses private terms in added lines and commit messages, and prose copied from a private source, at commit, push and in CI. `quality-ci-gates` now reads commit messages too. The push review reads [.claude/quality-code-review.md](../.claude/quality-code-review.md) and no longer skips docs-only pushes.
+
+## 2026-12-06: A project's post-commit hook can push a scratch branch
+
+- **What happened:** A migration agent committed on a scratch branch in a worktree. The project's own post-commit hook scheduled a background push of that branch to its public remote. The agent's attempt to stop it was refused as destructive, so the owner had to stop it by hand.
+- **Lesson:** Before committing in someone else's repo, read its `post-commit` hook. A commit is not local-only when a hook pushes.
+- **Changed:** The [migrate skill](../plugins/project/project-ai-setup/skills/migrate-claude-folder/SKILL.md) now checks the hook before the first commit.
+
+## 2026-12-06: Running a hook script directly leaves bytecode in the plugin
+
+- **What happened:** A Python guard hook run by hand, not through its `run.sh`, wrote `__pycache__` into the plugin folder. The test that the hooks write nothing there failed.
+- **Lesson:** Run a plugin's Python hooks through their launcher or with `python3 -B`. A test failure about stray files points at how something was run, not at the hook code.
+- **Changed:** Nothing tracked. The test that caught it stays.
+
+## 2026-12-06: Builders pass their own tests and still ship holes
+
+- **What happened:** Six plugins passed validation and 800 tests, then two read-only security reviews found 19 holes: a pre-push AI reviewer that could be steered into writing files through `git diff --output`, a guard whose own settings folder could be deleted whole, CI skipped for one branch prefix, git argument injection through a settings value, and "never overwrite" promises broken by dangling symlinks.
+- **Lesson:** Run an independent adversarial review on every script a plugin runs, before calling it done. Allow-lists of shell commands need the dangerous flags of each command denied too. Every file write checks for a symlink with `lstat` and creates new files exclusively.
+- **Changed:** Each fix landed with a test that failed first. [Plugin conventions](../plugins/CONVENTIONS.md) carries the write rules.
+
+## 2026-12-06: zsh does not split an unquoted variable into words
+
+- **What happened:** A load test built `--plugin-dir a --plugin-dir b` in one variable. zsh passed it as a single argument, no plugin loaded, and every piece showed as missing.
+- **Lesson:** Build command arguments as an array and pass `"${args[@]}"`. Suspect the test before the thing it tests when everything fails at once.
+- **Changed:** Nothing tracked. The load check now uses an array.
+
+## 2026-12-06: "claude" in a plugin name draws a validator warning
+
+- **What happened:** `claude plugin validate` warned that a plugin named `project-claude-setup` "reads as one of Anthropic's own".
+- **Lesson:** Keep `claude` and `anthropic` out of plugin names, and check a new name against the official and community marketplaces.
+- **Changed:** [Plugin conventions](../plugins/CONVENTIONS.md) and the plugin linter in `tools/harvest/src/lint.mjs`.
+
+## 2026-12-06: git refuses paths that run through a symlink
+
+- **What happened:** The scan asked git whether files were ignored. One folder was a symlink, git exited 128, and the check silently passed, so a gitignored private file was snapshotted.
+- **Lesson:** A privacy check must fail loudly when its tool fails. Ask git about the link itself and about the real file it points to.
+- **Changed:** `gitIgnored` in `tools/harvest/src/harvest.mjs`, with a regression test.
+
+## 2026-12-06: Settings seeded by a scaffolder can cause the prompts you are trying to avoid
+
+- **What happened:** A scaffolder put `Bash(find:*)` and `Bash(node:*)` in the `ask` list, so every session prompted for the repo's own tools.
+- **Lesson:** An `ask` rule beats an `allow` rule, and one matching part of a compound command prompts for all of it. Check the `ask` list first when a prompt surprises you.
+- **Changed:** [Governance](ENTERPRISE.md) and this repo's `.claude/settings.json`.
+
+## 2026-12-06: Auto-compact off stalls long sessions
+
+- **What happened:** Long sessions left overnight hit "prompt too long" and stopped doing work until compacted by hand.
+- **Lesson:** Keep auto-compact on for long autonomous work. Idle compaction then shrinks a resumed session before its first message.
+- **Changed:** The owner's user settings.

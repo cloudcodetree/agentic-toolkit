@@ -1,0 +1,11 @@
+#!/usr/bin/env node
+// kb-check: report what breaks the hub-and-spoke model in the project's wiki. Run `kb-check --help`.
+// Written to run as a CommonJS or an ES module alike, so it works whatever package.json sits above it.
+Promise.all([import('node:fs'), import('node:path'), import('node:url')]).then(async ([fs, path, url]) => {
+  const here = path.dirname(fs.realpathSync(process.argv[1]));
+  const lib = await import(url.pathToFileURL(path.join(here, 'lib', 'check.mjs')).href);
+  process.exitCode = lib.main(process.argv.slice(2));
+}).catch((error) => {
+  process.stderr.write(`kb-check: ${error.stack || error}\n`);
+  process.exitCode = 2;
+});

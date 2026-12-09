@@ -1,0 +1,21 @@
+# Dependency updates. npm minor and patch updates come as one grouped pull request, which the
+# dep-merge job in ci-gates.yml can merge once every check is green; a major update comes on its
+# own and waits for a person. The group name must be listed in dep_merge.groups.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+  # Actions bumps rewrite workflows, so they are never merged automatically.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore

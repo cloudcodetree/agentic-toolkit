@@ -1,0 +1,28 @@
+{
+  "variable": "APP_ENV",
+  "default": "dev",
+  "desktopIdSuffix": ".desktop",
+  "environments": {
+    "dev": {
+      "appId": "com.example.app.dev",
+      "name": "Example Dev",
+      "scheme": "example-dev",
+      "iconBackground": "#d9480f",
+      "hosts": ["api.dev.example.com"]
+    },
+    "beta": {
+      "appId": "com.example.app.beta",
+      "name": "Example Beta",
+      "scheme": "example-beta",
+      "iconBackground": "#1c7ed6",
+      "hosts": ["api.beta.example.com"]
+    },
+    "prod": {
+      "appId": "com.example.app",
+      "name": "Example",
+      "scheme": "example",
+      "iconBackground": null,
+      "hosts": ["api.example.com"]
+    }
+  }
+}

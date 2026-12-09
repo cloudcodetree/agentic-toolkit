@@ -1,0 +1,12 @@
+# Every permission a release Android build may request. `xplat-android-check permissions` holds
+# each build to this list: a name, maxSdkVersion or flag the list does not have stops the release.
+# A new permission is a compliance change. Lines marked `page` are data permissions the privacy
+# page must name; the check reads that page when the settings file names it (android.privacyPage).
+#
+#   <name> [maxSdk=<n>] [flags=<usesPermissionFlags>] [page]      a leading * matches any prefix
+#
+# A library may merge in a permission nothing uses. Block it in the app config (Expo:
+# android.blockedPermissions; Gradle: tools:node="remove") rather than list it here.
+android.permission.INTERNET
+# AndroidX declares this app-private one for its own receivers, named after the app id.
+*.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION

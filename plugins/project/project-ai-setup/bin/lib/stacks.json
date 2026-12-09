@@ -1,0 +1,94 @@
+{
+  "node": {
+    "label": "Node / TypeScript",
+    "markers": ["package.json"],
+    "managers": {
+      "pnpm": { "lockfiles": ["pnpm-lock.yaml"], "install": "pnpm install --frozen-lockfile", "run": "pnpm run", "test": "pnpm test", "exec": "pnpm exec", "ask": ["Bash(pnpm add *)", "Bash(pnpm install *)", "Bash(pnpm dlx *)"] },
+      "yarn": { "lockfiles": ["yarn.lock"], "install": "yarn install --frozen-lockfile", "run": "yarn run", "test": "yarn test", "exec": "yarn", "ask": ["Bash(yarn add *)", "Bash(yarn dlx *)"] },
+      "bun": { "lockfiles": ["bun.lockb", "bun.lock"], "install": "bun install --frozen-lockfile", "run": "bun run", "test": "bun test", "exec": "bunx", "ask": ["Bash(bun add *)", "Bash(bunx *)"] },
+      "npm": { "lockfiles": ["package-lock.json"], "install": "npm ci", "run": "npm run", "test": "npm test", "exec": "npx", "ask": ["Bash(npm install *)", "Bash(npm i *)"] }
+    },
+    "safeScripts": "^(test|lint|build|typecheck|type-check|check|format|fmt)(:[A-Za-z0-9_-]+)?$",
+    "tools": {
+      "vitest": { "oneTest": "{exec} vitest run <file>", "allow": ["Bash({exec} vitest *)"] },
+      "jest": { "oneTest": "{exec} jest <file>", "allow": ["Bash({exec} jest *)"] },
+      "typescript": { "typecheck": "{exec} tsc --noEmit", "allow": ["Bash({exec} tsc *)"] },
+      "prettier": { "format": "{exec} prettier --write <file>", "allow": ["Bash({exec} prettier *)"] },
+      "eslint": { "lint": "{exec} eslint <file>", "allow": ["Bash({exec} eslint *)"] }
+    },
+    "permissions": {
+      "allow": [],
+      "ask": ["Bash(node *)"]
+    },
+    "lsp": "typescript-lsp"
+  },
+  "python": {
+    "label": "Python",
+    "markers": ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile"],
+    "managers": {
+      "uv": { "lockfiles": ["uv.lock"], "install": "uv sync", "prefix": "uv run ", "allow": ["Bash(uv run pytest *)", "Bash(uv run ruff *)", "Bash(uv run mypy *)"], "ask": ["Bash(uv add *)", "Bash(uv pip install *)"] },
+      "poetry": { "lockfiles": ["poetry.lock"], "install": "poetry install", "prefix": "poetry run ", "allow": ["Bash(poetry run pytest *)", "Bash(poetry run ruff *)", "Bash(poetry run mypy *)"], "ask": ["Bash(poetry add *)"] },
+      "pipenv": { "lockfiles": ["Pipfile.lock"], "install": "pipenv install --dev", "prefix": "pipenv run ", "allow": ["Bash(pipenv run pytest *)"], "ask": ["Bash(pipenv install *)"] },
+      "pip": { "lockfiles": [], "install": "pip install -r requirements.txt", "prefix": "", "allow": [], "ask": ["Bash(pip install *)", "Bash(pip3 install *)"] }
+    },
+    "commands": {
+      "test": "{prefix}pytest",
+      "oneTest": "{prefix}pytest <file>::<test name>"
+    },
+    "tools": {
+      "ruff": { "lint": "{prefix}ruff check .", "format": "{prefix}ruff format <file>" },
+      "black": { "format": "{prefix}black <file>" },
+      "mypy": { "typecheck": "{prefix}mypy ." },
+      "pyright": { "typecheck": "{prefix}pyright" }
+    },
+    "permissions": {
+      "allow": ["Bash(pytest *)", "Bash(ruff *)", "Bash(black *)", "Bash(mypy *)"],
+      "ask": ["Bash(python *)", "Bash(python3 *)"]
+    },
+    "lsp": "pyright-lsp"
+  },
+  "go": {
+    "label": "Go",
+    "markers": ["go.mod"],
+    "managers": {
+      "go": { "lockfiles": ["go.sum"], "install": "go mod download" }
+    },
+    "commands": {
+      "build": "go build ./...",
+      "test": "go test ./...",
+      "oneTest": "go test ./<package> -run <TestName>",
+      "lint": "go vet ./...",
+      "format": "gofmt -w <file>"
+    },
+    "tools": {
+      "golangci-lint": { "lint": "golangci-lint run" }
+    },
+    "permissions": {
+      "allow": ["Bash(go test *)", "Bash(go build *)", "Bash(go vet *)", "Bash(gofmt *)", "Bash(golangci-lint *)"],
+      "ask": ["Bash(go run *)", "Bash(go get *)", "Bash(go install *)"],
+      "deny": ["Bash(go * -exec*)", "Bash(go * -toolexec*)", "Bash(go * -vettool*)"]
+    },
+    "lsp": "gopls-lsp"
+  },
+  "rust": {
+    "label": "Rust",
+    "markers": ["Cargo.toml"],
+    "managers": {
+      "cargo": { "lockfiles": ["Cargo.lock"], "install": "cargo fetch" }
+    },
+    "commands": {
+      "build": "cargo build",
+      "test": "cargo test",
+      "oneTest": "cargo test <test name>",
+      "lint": "cargo clippy",
+      "format": "cargo fmt",
+      "typecheck": "cargo check"
+    },
+    "tools": {},
+    "permissions": {
+      "allow": ["Bash(cargo test *)", "Bash(cargo build *)", "Bash(cargo check *)", "Bash(cargo clippy *)", "Bash(cargo fmt *)", "Bash(rustfmt *)"],
+      "ask": ["Bash(cargo run *)", "Bash(cargo add *)", "Bash(cargo install *)"]
+    },
+    "lsp": "rust-analyzer-lsp"
+  }
+}

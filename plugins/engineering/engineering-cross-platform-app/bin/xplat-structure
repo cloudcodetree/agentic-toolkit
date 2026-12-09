@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-structure: the cross-platform monorepo's shape. `layout` checks the workspaces, the host
+// folders, the environments table and the locale folder; `boundaries` checks shared code imports
+// nothing it must not; `twins` checks every app's host folder has the same files and exports.
+// Settings: .claude/engineering-cross-platform-app.json. Usage: xplat-structure [layout|boundaries|twins|all]
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'structure.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

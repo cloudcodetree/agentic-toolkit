@@ -1,0 +1,135 @@
+# The gates in CI: what a hookless clone, a web edit or a --no-verify commit never passed locally.
+# Runs the copy of the gate scripts kept in tools/ci-gates (the set-up-ci-gates skill puts it there)
+# with the settings in .claude/quality-ci-gates.json.
+#
+#   scans     the content scans on every commit of a pull request, each commit on its own; nightly,
+#             on what reached the default branch in the last 25 hours. A pull request is judged by
+#             the base branch's copy of the scripts and settings, checked out beside it, so a pull
+#             request cannot switch off the scan that reads it.
+#   checks    pre_push.commands, the same list the push gate runs, on the whole tree.
+#   Both run on every pull request, whatever its branch is called, a session worktree's included.
+#   dep-merge merges a green Dependabot update when gate-dep-merge says so. It reads the base
+#             branch's rule and installs nothing the update brings.
+#
+# Make `scans` and `checks` required checks in branch protection where your plan allows it.
+# Actions are pinned by commit, with the version in a comment: a job holding a write token must
+# not follow a tag someone can move. Dependabot bumps the pins.
+name: CI gates
+
+on:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scans:
+    name: Content scans on every added line
+    # No skip of any kind, by branch name or otherwise: a skipped required check counts as passed,
+    # and CI cannot tell whether a branch went through the push gate or `git push --no-verify`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out what is judged, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          path: judged
+          persist-credentials: false
+      - name: Check out the base branch's gate scripts and settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.base_ref || github.event.repository.default_branch }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            .claude/quality-ci-gates.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            range="$BASE_SHA...HEAD"
+          else
+            from=$(git -C judged rev-list -1 --first-parent --before='25 hours ago' HEAD)
+            range="${from:-$(git -C judged hash-object -t tree /dev/null)}..HEAD"
+          fi
+          config=rules/.claude/quality-ci-gates.json
+          [ -f "$config" ] || config=/dev/null
+          scripts=rules/tools/ci-gates
+          if [ ! -f "$scripts/gate-scan" ]; then
+            # Only the pull request that first adds the scripts gets here.
+            echo "the base branch has no tools/ci-gates yet: this run uses the pull request's copy"
+            scripts=judged/tools/ci-gates
+          fi
+          node "$scripts/gate-scan" "$range" --repo judged --config "$config"
+
+  checks:
+    name: The push gate's checks
+    # Runs for every pull request, like scans: CI has no proof that the push gate ran.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install
+        run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
+      # No GATE_SINCE here: CI runs every check and every mutation switch in full.
+      - run: node tools/ci-gates/gate-run --from pre_push.commands
+
+  dep-merge:
+    name: Merge a green Dependabot update
+    needs: [scans, checks]
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            .claude/quality-ci-gates.json
+            /package-lock.json
+          sparse-checkout-cone-mode: false
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PR_COMMITS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[] | {author: .author.login, committer: .committer.login, verified: .commit.verification.verified} | tojson')
+          PR_FILES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/package-lock.json?ref=$HEAD_SHA" > "$RUNNER_TEMP/head-lock.json"
+          export PR_COMMITS PR_FILES PR_BASE_LOCK=package-lock.json PR_HEAD_LOCK="$RUNNER_TEMP/head-lock.json"
+          node tools/ci-gates/gate-dep-merge
+      - if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh pr merge "$PR" --merge --match-head-commit "$SHA" -R "$GITHUB_REPOSITORY"

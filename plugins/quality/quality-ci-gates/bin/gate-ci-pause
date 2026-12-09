@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Turns the repository's GitHub workflows off for a while, and back on exactly as they were.
+// Usage and exit codes: lib/gate-ci-pause.mjs.
+import('./lib/gate-ci-pause.mjs').then((m) => m.cli(process.argv.slice(2)));

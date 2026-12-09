@@ -1,0 +1,119 @@
+# quality-guardrails
+
+Hooks that stop a risky action before it happens, and say plainly what state the session is in. They refuse a secret written into a file or a command, a force-push to a protected branch, a commit that skips the project's checks or carries a secret-bearing or oversized file, and a write to production config. Opt-in rules keep commits off protected branches, keep the main checkout read-only, cap token spend, run the tests before the session stops, format each file the session writes, and log every tool call. With no settings file the blocks that are almost never wrong are on and everything that could interrupt normal work is off.
+
+```
+claude plugin install quality-guardrails@agentic-toolkit
+```
+
+## Pieces
+
+| Piece | Runs on | Default | Use |
+|---|---|---|---|
+| `hooks/secrets-guard.py` | PreToolUse: Write, Edit, MultiEdit, NotebookEdit, Bash | on | Refuses a write, an edit or a shell command that holds a secret-shaped string. Placeholders and variable references pass. |
+| `hooks/git-guard.py` | PreToolUse: Bash | on | Refuses a force-push to a protected branch, `--no-verify`, and a commit that holds a secret-bearing file, a secret-shaped string or an oversized file. Opt-in: no commits or pushes on a protected branch. |
+| `hooks/path-guard.py` | PreToolUse: Write, Edit, MultiEdit, NotebookEdit, Bash | on | Refuses a write to a production config file or to the guard's own settings, and removing, moving or replacing a folder that holds those settings. Opt-in: the main checkout is read-only, so edits happen in a worktree. |
+| `hooks/token-guard.py` | PreToolUse: Agent, Task, Workflow, Read, Bash | off | Every subagent call names a model. Workflows need a flag file. Listed large files are read by slice only. Listed numeric flags have a cap. |
+| `hooks/quality-gate.py` | Stop | off | Runs the project's tests before the session stops and sends a failure back, once per turn. |
+| `hooks/audit-log.py` | PostToolUse: every tool | off | Appends one line per tool call to a gitignored file in the project. |
+| `hooks/session-context.py` | SessionStart | on | Prints the branch, the count of uncommitted files and one line per guard saying whether it is on. |
+| `hooks/format-on-edit.py` | PostToolUse: Write, Edit, MultiEdit | off | Runs the project's own formatter on the file just written. Never installs one. A missing or failing formatter prints one line and the edit stands. |
+| `hooks/memory-nudge.py` | PostToolUse: Write, Edit, MultiEdit | on | After a memory note is written, reminds that a rule useful to everyone belongs in the repository. |
+| `hooks/run.sh` | every hook | | Launcher. Checks for `python3`, then hands the event to the hook. |
+| `hooks/lib/shellparse.py` | library | | Reads a shell command the way a shell does: simple commands, wrappers, `sh -c`, `eval`, `$(...)`, heredocs. |
+| `hooks/lib/secretscan.py` | library | | The secret shapes and the placeholder test. |
+| `hooks/lib/guardlib.py` | library | | Settings, defaults, hook input and replies. |
+
+## Setup
+
+1. Have `bash`, `python3` (3.9 or later) and `git` on the `PATH`. The hooks use the standard library only and never touch the network.
+2. Nothing else is needed. With no settings file the defaults in the table below apply.
+3. To change a setting, create `.claude/quality-guardrails.json` in the project with only the keys you want to change:
+
+```json
+{
+  "protected_branches": ["main", "release/*"],
+  "git_guard": { "block_commits_on_protected": true },
+  "token_guard": { "enabled": true, "slice_only_files": ["docs/decisions.md"] }
+}
+```
+
+4. Edit that file yourself. path-guard refuses tool writes to it, so a session cannot switch its own guard off. To let a session edit it, start that session with `GUARDRAILS_UNLOCK=1` in its environment. Setting the variable inside a command does not unlock it. The same rule covers the state folder and the plugin's own files, so a session that works on this plugin from a working copy needs the variable too.
+5. Add one line to the project's CLAUDE.md: "When a hook blocks a call, say what was blocked and stop. Never reach the same step another way." session-context prints the same line at every session start.
+
+State lives in `.claude/quality-guardrails-state/` in the project: the audit log and the quality gate's last pass. The folder ignores itself in git. The plugin folder is never written to.
+
+## Settings
+
+Every key of `.claude/quality-guardrails.json`, with its default. A missing key keeps its default. A key of the wrong type keeps its default and is reported at session start. In every path list `*` also crosses folder boundaries, and a pattern with no slash matches the file name in any folder.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `protected_branches` | `["main", "master"]` | Branch names or patterns that git-guard protects. |
+| `secrets_guard.enabled` | `true` | Turns secrets-guard on. |
+| `secrets_guard.scan_commands` | `true` | Also refuse a Bash command that holds a secret-shaped string. |
+| `secrets_guard.generic_assignments` | `true` | Also refuse a secret-named setting (`api_key`, `password`, `token` and the like) given a long generated value. Turn off if it misfires. |
+| `secrets_guard.allow_paths` | `[]` | Files where secret-shaped strings pass, for made-up test fixtures. Also skipped by git-guard's content scan. |
+| `secrets_guard.extra_patterns` | `[]` | Extra regular expressions to treat as secrets. |
+| `git_guard.enabled` | `true` | Turns git-guard on. |
+| `git_guard.block_force_push` | `true` | Refuse a force-push to a protected branch, and deleting one on the remote. |
+| `git_guard.block_no_verify` | `true` | Refuse `--no-verify`, `commit -n` and `-c core.hooksPath=...`. |
+| `git_guard.secret_files` | `.env`, `.env.*`, `.envrc`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `credentials.json`, `service-account*.json`, `.netrc`, `.pypirc`, with `!*.example`, `!*.sample`, `!*.template`, `!.env.dist`, `!.env.defaults` | File patterns a commit may not include. A `!pattern` entry is an exception. `[]` turns the rule off. A project that commits `.env.test` adds `!.env.test`. |
+| `git_guard.scan_staged_content` | `true` | Refuse a commit whose added lines hold a secret-shaped string. |
+| `git_guard.max_file_mb` | `10` | Largest file a commit may include, in MB. `0` turns the rule off. |
+| `git_guard.block_commits_on_protected` | `false` | Opt-in. Refuse `git commit` on a protected branch and `git push` to one. The first commit of a new repository passes. |
+| `path_guard.enabled` | `true` | Turns path-guard on. |
+| `path_guard.production_patterns` | `.env.production`, `.env.production.*`, `.env.prod`, `.env.prod.*`, `production.env`, `prod.env`, `*.production.env`, `*.prod.env`, `production.tfvars`, `prod.tfvars`, `*.production.tfvars`, `*.prod.tfvars`, with `!*.example`, `!*.sample`, `!*.template` | Production config files that tools may not write. A `!pattern` entry is an exception. `[]` turns the rule off. Add your own, for example `config/production/*`. |
+| `path_guard.protect_settings` | `true` | Refuse tool writes to `.claude/quality-guardrails.json`, to `.claude/quality-guardrails-state/` and to this plugin's files, unless the session has `GUARDRAILS_UNLOCK=1`. Also refuse `rm`, `mv`, `cp`, `rsync`, `ln`, `find -delete` and the like aimed at a folder that holds them, such as `.claude` or the project itself. Other files in `.claude/` stay writable. |
+| `path_guard.main_checkout_read_only` | `false` | Opt-in. Refuse writes to tracked or new files in the main checkout. Worktrees, gitignored files and other folders stay writable. |
+| `token_guard.enabled` | `false` | Opt-in. Turns token-guard on. |
+| `token_guard.require_agent_model` | `true` | Refuse an Agent or Task call that names no model. |
+| `token_guard.model_exempt_agents` | `[]` | Agent types that may be called with no model, because their definition pins one. Patterns allowed. |
+| `token_guard.block_workflows` | `true` | Refuse the Workflow tool unless the file `.claude/workflow-ok` exists. |
+| `token_guard.slice_only_files` | `[]` | Large files that Read must be given `offset` or `limit` for. |
+| `token_guard.flag_caps` | `{}` | Largest number allowed after a command-line flag, for example `{"--limit": 500}`. |
+| `quality_gate.enabled` | `false` | Opt-in. Turns quality-gate on. |
+| `quality_gate.command` | `""` | The test command. Empty means detect it: `package.json` with a `test` script, `pyproject.toml` or `pytest.ini`, `Cargo.toml`, `go.mod`, in that order. |
+| `quality_gate.timeout_seconds` | `300` | Longest test run, capped at 840. A run that takes longer lets the stop through. |
+| `audit_log.enabled` | `false` | Opt-in. Turns audit-log on. It writes `.claude/quality-guardrails-state/audit.jsonl`. |
+| `session_context.enabled` | `true` | Turns session-context on. |
+| `format_on_edit.enabled` | `false` | Opt-in. Turns format-on-edit on. |
+| `format_on_edit.commands` | `[]` | `"<pattern>=<command>"` entries, first match wins, for example `"*.py=ruff format {file}"`. `{file}` is the written file, added at the end when the command does not name it. Commands run without a shell. With no matching entry, the hook uses Biome (for the script, JSON and CSS files it formats) or Prettier from `node_modules/.bin`, then ruff or black, gofmt or rustfmt from the PATH. |
+| `format_on_edit.timeout_seconds` | `30` | Longest a formatter may run. |
+| `memory_nudge.enabled` | `true` | Turns memory-nudge on. |
+
+## How the guards behave
+
+- A block names the guard and says what was blocked, why, and what to do instead.
+- Every hook fails open and loud. With no `python3`, unreadable input or a crash, it prints one line to stderr and lets the call through. session-context then says in the session's context that no guard is running. A broken settings file is reported and the defaults apply.
+- secrets-guard knows private key blocks, common cloud, code-host, chat, payment, AI service and package registry key formats, database URLs with a password and a remote host, and secret-named settings with a generated value. It never repeats the secret in its message.
+- The hooks run read-only git commands in the folder a proposed command names, before you approve it. Those calls switch off the repository's fsmonitor, pager, ssh command, clean and smudge filters, external diff and textconv, so the folder's git config runs no command.
+- git-guard checks what a commit would hold: the index, what `-a` or a path argument adds, and what a `git add` earlier in the same command line would stage.
+- quality-gate runs `quality_gate.command` through the shell with the session's permissions, with `CI=1` set so watch-mode runners exit. Treat the settings file like any other project hook: read it before trusting a repository you did not write. It skips the run when no file changed since the last pass. Outside a git repository it cannot tell, so it runs at every stop.
+- memory-nudge exits with code 2 after the write, which is how a PostToolUse hook shows text to the model. Nothing is undone.
+
+## What the guards do not catch
+
+Hooks see tool calls, not everything a session can cause. Known gaps:
+
+- A command inside a script file, a Makefile target, a package script, a git alias or a shell function. The guards read the command line, not the files it runs.
+- A flag or a path held in a variable, such as `git push $FLAGS origin main` or `> "$FILE"`. A force-push whose target is a variable is refused, and so is a write whose file name can be read behind a variable folder. Other unreadable words pass.
+- A command line too nested or too long to read is refused, not passed: more than 6 shells deep, or more than 256 KB of quoted words. Put long text in a file.
+- Inline code (`python3 -c`, `node -e`, a heredoc fed to an interpreter). git-guard refuses it only when a line mentions a force-push to a protected branch or `--no-verify`. path-guard does not see files that such code writes.
+- File tools path-guard does not know, such as `patch`, `tar -x`, `git checkout -- file` or `git clean -x`, which can remove the `.claude` folder, and tools from MCP servers.
+- File names that reach a command only at run time, such as `find . | xargs rm`. A `find -delete` or a `find -exec` that runs a remover or a shell is refused when it starts at a folder holding the guard's settings, unless its `-name` tests rule them out.
+- A secret that is split, encoded or of a shape not listed. Add project shapes to `secrets_guard.extra_patterns`.
+- Ways to skip checks other than `--no-verify`: a hook manager's off switch in the environment, or a `core.hooksPath` set earlier with `git config`.
+- Pushes and commits made outside Bash: other programs, CI, the user's own terminal.
+- Claude Code's own settings files, where plugins and hooks are switched on and off. path-guard protects only the guardrails settings. A permission deny rule on the settings files closes that.
+- A git remote set up to push more than the current branch on a bare `git push`.
+
+Back the guards with server-side branch protection and a secret scan in CI.
+
+## Tests
+
+```
+node --test plugins/quality/quality-guardrails/tests/
+```
+
+The tests pipe JSON hook events to the hooks and assert allow or block, with allowed cases beside blocked ones. Branch rules run against throwaway git repositories.

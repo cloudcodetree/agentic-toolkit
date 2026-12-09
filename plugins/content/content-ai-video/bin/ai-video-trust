@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// ai-video-trust: show the commands .claude/content-ai-video.json asks the hooks to run, and trust
+// them for this project with --yes. Usage: ai-video-trust [--yes]
+import('./lib/trust.mjs').then((m) => { process.exitCode = m.main(process.argv.slice(2)); });

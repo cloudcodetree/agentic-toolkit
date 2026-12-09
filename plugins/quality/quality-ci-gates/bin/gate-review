@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// The headless AI review of a commit range, with a verdict the push gate reads.
+// Usage and exit codes: lib/gate-review.mjs.
+import('./lib/gate-review.mjs').then((m) => m.cli(process.argv.slice(2)));

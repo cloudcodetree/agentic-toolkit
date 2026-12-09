@@ -1,0 +1,26 @@
+{
+  "mcpServers": {},
+  "_recommended_disabled": {
+    "github": {
+      "_why": "PRs, issues, and code search across GitHub. Use a fine-grained, scoped PAT.",
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "" }
+    },
+    "playwright": {
+      "_why": "Drive a real browser to verify web UI changes.",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    },
+    "postgres": {
+      "_why": "Schema-aware queries against your database. Use a READ-ONLY role.",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://readonly@localhost:5432/dbname"]
+    },
+    "context7": {
+      "_why": "Pull current library/framework documentation into context.",
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"]
+    }
+  }
+}

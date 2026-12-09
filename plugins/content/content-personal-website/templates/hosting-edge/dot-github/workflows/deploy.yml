@@ -1,0 +1,55 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege. No job here writes to the repository.
+permissions:
+  contents: read
+
+# Two deploys racing could land out of order. Keep only the newest run per branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Match the pnpm major you use locally, or add a packageManager field to package.json and drop this.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Dependency audit
+        run: pnpm audit --audit-level=high
+      - name: Content and policy checks
+        run: pnpm run check
+      # Feeds, search, export, CSP scan of the built pages, and the production variant check.
+      - name: Build
+        run: pnpm run build
+      - name: Site and worker tests against the build
+        run: pnpm test
+
+      # Deploy only from main, and only once the repository variable ENABLE_DEPLOY is
+      # "true" and the secrets exist. The token is visible to these steps alone.
+      - name: Deploy
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_DEPLOY == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+      - name: Smoke test the live site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_DEPLOY == 'true'
+        run: node scripts/smoke.mjs --origin "$(node -p "require('./site.config.json').origin")" --sweep

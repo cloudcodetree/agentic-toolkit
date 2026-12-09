@@ -1,0 +1,112 @@
+# The gates in CI: what a hookless clone, a web edit or a --no-verify commit never passed locally.
+# Runs the gate scripts in tools/ci-gates, a link to this repo's own quality-ci-gates plugin, with
+# the settings in .claude/quality-ci-gates.json.
+#
+# The private-terms check reads the list from the HARVEST_PRIVATE_TERMS repository secret, one term
+# per line. GitHub gives no secret to a pull request from a fork, so there the check says it was
+# skipped, and the maintainer reads the change before merging.
+#
+#   scans     the content scans on every commit of a pull request, each commit on its own; nightly,
+#             on what reached the default branch in the last 25 hours. A pull request is judged by
+#             the base branch's copy of the scripts and settings, checked out beside it, so a pull
+#             request cannot switch off the scan that reads it.
+#   checks    pre_push.commands, the same list the push gate runs, on the whole tree.
+#   Both run on every pull request, whatever its branch is called, a session worktree's included.
+#
+# Make `scans` and `checks` required checks in branch protection where your plan allows it.
+# Actions are pinned by commit, with the version in a comment: a job holding a write token must
+# not follow a tag someone can move. Dependabot bumps the pins.
+name: CI gates
+
+on:
+  pull_request:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scans:
+    name: Content scans on every added line
+    # No skip of any kind, by branch name or otherwise: a skipped required check counts as passed,
+    # and CI cannot tell whether a branch went through the push gate or `git push --no-verify`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out what is judged, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          path: judged
+          persist-credentials: false
+      - name: Check out the base branch's gate scripts and settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.base_ref || github.event.repository.default_branch }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            tools/harvest
+            plugins/quality/quality-ci-gates/bin
+            .claude/quality-ci-gates.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            range="$BASE_SHA...HEAD"
+          else
+            from=$(git -C judged rev-list -1 --first-parent --before='25 hours ago' HEAD)
+            range="${from:-$(git -C judged hash-object -t tree /dev/null)}..HEAD"
+          fi
+          config=rules/.claude/quality-ci-gates.json
+          [ -f "$config" ] || config=/dev/null
+          scripts=rules/tools/ci-gates
+          if [ ! -f "$scripts/gate-scan" ]; then
+            # Only the pull request that first adds the scripts gets here.
+            echo "the base branch has no tools/ci-gates yet: this run uses the pull request's copy"
+            scripts=judged/tools/ci-gates
+          fi
+          node "$scripts/gate-scan" "$range" --repo judged --config "$config"
+          echo "RANGE=$range" >> "$GITHUB_ENV"
+      - name: Private terms in added lines and commit messages
+        env:
+          HARVEST_PRIVATE_TERMS: ${{ secrets.HARVEST_PRIVATE_TERMS }}
+          HARVEST_REQUIRE_TERMS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
+        run: |
+          harvest=$GITHUB_WORKSPACE/rules/tools/harvest/bin/harvest.mjs
+          [ -f "$harvest" ] || harvest=$GITHUB_WORKSPACE/judged/tools/harvest/bin/harvest.mjs
+          cd judged && node "$harvest" public "$RANGE"
+
+  checks:
+    name: The push gate's checks
+    # Runs for every pull request, like scans: CI has no proof that the push gate ran.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Install
+        run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
+      # No GATE_SINCE here: CI runs every check in full, the public check on the whole tree.
+      - env:
+          HARVEST_PRIVATE_TERMS: ${{ secrets.HARVEST_PRIVATE_TERMS }}
+          HARVEST_REQUIRE_TERMS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
+        run: node tools/ci-gates/gate-run --from pre_push.commands
+

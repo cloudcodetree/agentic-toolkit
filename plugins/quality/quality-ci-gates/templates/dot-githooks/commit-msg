@@ -1,0 +1,11 @@
+#!/bin/bash
+# commit-msg: strips tool attribution when message.strip_ai_attribution is on, then holds the
+# message rules (a trailer a path asks for, files that change together). The push gate reads every
+# pushed commit's message again, so a --no-verify commit is caught there.
+set -u
+# shellcheck source=find-gates
+. "$(dirname "$0")/find-gates"
+gate gate-message "$1" && exit 0
+status=$?
+[ "$status" = 2 ] && echo "[commit-msg] BLOCKED: the gate could not run (above)"
+exit 1

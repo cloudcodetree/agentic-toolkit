@@ -1,0 +1,11 @@
+{
+  "wiki_dir": "docs",
+  "hub": "HOME.md",
+  "index": "index.md",
+  "stale_after_days": 90,
+  "research_stale_after_days": 30,
+  "max_page_lines": 600,
+  "ignore": [],
+  "default_owner": "maintainer",
+  "session_brief": true
+}

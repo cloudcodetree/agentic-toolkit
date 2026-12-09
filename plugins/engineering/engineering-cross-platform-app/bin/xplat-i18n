@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-i18n: translation files keyed by their English. `check` holds every language to the
+// English (placeholders, plural forms, stale keys, budgets, kept names); `extract` writes the
+// English from the code's t() and tn() calls; `literals` finds words that skip t().
+// Run `xplat-i18n` with no arguments for usage.
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'i18n.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

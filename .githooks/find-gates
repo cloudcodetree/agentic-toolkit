@@ -1,0 +1,31 @@
+# shellcheck shell=bash
+# Sourced by the hooks in this folder. git runs a hook outside Claude Code, where the plugin's bin/
+# is not on PATH, so the scripts are looked for in order:
+#   1. QUALITY_CI_GATES_BIN, a folder you set yourself
+#   2. tools/ci-gates in this repository, the copy CI runs, when the project keeps one
+#   3. gate-run on PATH
+#   4. the newest installed copy of the plugin under Claude Code's plugin cache
+# gate_dir prints the folder, or prints why not and fails.
+
+gate_dir() {
+    local d root base
+    root=$(git rev-parse --show-toplevel 2>/dev/null)
+    for d in "${QUALITY_CI_GATES_BIN:-}" "${root:+$root/tools/ci-gates}"; do
+        if [ -n "$d" ] && [ -f "$d/gate-run" ]; then echo "$d"; return 0; fi
+    done
+    if d=$(command -v gate-run 2>/dev/null); then dirname "$d"; return 0; fi
+    base="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/cache"
+    # shellcheck disable=SC2012 # newest first by time; the folder names hold no newlines
+    d=$(ls -td "$base"/*/quality-ci-gates/*/bin 2>/dev/null | head -n 1)
+    if [ -n "$d" ] && [ -f "$d/gate-run" ]; then echo "$d"; return 0; fi
+    echo "the quality-ci-gates scripts were not found: install the plugin, or set QUALITY_CI_GATES_BIN to its bin folder" >&2
+    return 1
+}
+
+# gate <script> [args...]: runs one gate script with node, or fails with the reason.
+gate() {
+    local dir
+    command -v node >/dev/null 2>&1 || { echo "node is not on PATH, so the gate cannot run" >&2; return 2; }
+    dir=$(gate_dir) || return 2
+    node "$dir/$1" "${@:2}"
+}

@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-trust: show the commands .claude/content-personal-website.json asks the hook to run, and
+// trust them for this project with --yes. Usage: site-trust [--yes]
+import('./lib/trust.mjs').then((m) => m.cli(process.argv.slice(2)));

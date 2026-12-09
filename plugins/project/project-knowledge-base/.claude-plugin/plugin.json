@@ -1,0 +1,6 @@
+{
+  "name": "project-knowledge-base",
+  "version": "0.1.0",
+  "description": "Give a project one knowledge base that Claude keeps current: a hub page with status and open actions, one page per topic, a decision log, lessons learned, and research notes with sources that get re-checked.",
+  "author": { "name": "Chris Harper" }
+}

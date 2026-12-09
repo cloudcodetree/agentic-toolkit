@@ -1,0 +1,5 @@
+{
+  "git_guard": { "block_commits_on_protected": true },
+  "quality_gate": { "enabled": true },
+  "audit_log": { "enabled": true }
+}

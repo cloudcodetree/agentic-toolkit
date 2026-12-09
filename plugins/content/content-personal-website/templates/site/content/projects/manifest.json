@@ -1,0 +1,20 @@
+{
+  "projects": [
+    {
+      "slug": "this-website",
+      "title": "This website",
+      "summary": "A fast, static personal site: blog, projects, tutorials and resume, published from Markdown.",
+      "tech": ["Next.js", "MDX", "Tailwind CSS"],
+      "featured": true,
+      "draft": false
+    },
+    {
+      "slug": "side-project",
+      "title": "A side project",
+      "summary": "Describe what it does in one or two sentences, grounded in its README. Link it with url or repoUrl.",
+      "tech": ["TypeScript"],
+      "featured": true,
+      "draft": false
+    }
+  ]
+}

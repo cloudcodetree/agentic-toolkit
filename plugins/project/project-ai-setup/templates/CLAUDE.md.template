@@ -1,0 +1,24 @@
+{{imports}}# {{name}}
+
+{{purpose}}
+
+## Commands
+
+{{commands}}
+
+## Layout
+
+<!-- Only what reading the tree will not tell Claude: generated folders never to edit by hand, the one place a kind of file must go, a folder whose name misleads. Delete this section if there is nothing. -->
+
+## Invariants
+
+<!-- Rules with no exceptions, one per line, each with its reason or the check that holds it. Example: "Money is integer cents. The schema test fails on a float column." A rule that must never break also needs a hook or a permission deny rule; say which. -->
+
+## Gotchas
+
+{{gotchas}}<!-- Surprises: a slow or flaky step, code that misleads, a decision that is not visible in the repo, anything Claude was corrected on twice. -->
+
+## Done means
+
+- Run the tests and checks the change touched, and quote their output.
+- A fix that cannot be checked here says so first.

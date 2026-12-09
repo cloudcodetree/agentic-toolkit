@@ -1,0 +1,309 @@
+{
+  "hooks": [
+    {
+      "match": "flow-changes|rules-changed|main-changed|worktree-session",
+      "plugin": "quality-ci-gates",
+      "piece": "worktree-start",
+      "setting": "opt-in: enable the worktree hook in .claude/quality-ci-gates.json"
+    },
+    {
+      "match": "post-session|session-end|rolling.?context|handoff",
+      "plugin": "project-knowledge-base",
+      "piece": "sync-hub",
+      "setting": "the hub replaces a rolling context file; turn on session_brief for a start-of-session summary"
+    },
+    {
+      "match": "secret",
+      "plugin": "quality-guardrails",
+      "piece": "secrets-guard",
+      "setting": "on by default"
+    },
+    {
+      "match": "guardrail|git-guard|force.?push|no-verify|commit-guard",
+      "plugin": "quality-guardrails",
+      "piece": "git-guard, path-guard",
+      "setting": "on by default; git_guard.block_commits_on_protected for no commits on a protected branch"
+    },
+    {
+      "match": "prod|path-guard|protect",
+      "plugin": "quality-guardrails",
+      "piece": "path-guard",
+      "setting": "on by default; path_guard.production_patterns for project paths"
+    },
+    {
+      "match": "branch",
+      "plugin": "quality-guardrails",
+      "piece": "git-guard",
+      "setting": "git_guard.block_commits_on_protected: true"
+    },
+    {
+      "match": "worktree|read-?only|main-checkout",
+      "plugin": "quality-guardrails",
+      "piece": "path-guard",
+      "setting": "path_guard.main_checkout_read_only: true"
+    },
+    {
+      "match": "audit",
+      "plugin": "quality-guardrails",
+      "piece": "audit-log",
+      "setting": "audit_log.enabled: true"
+    },
+    {
+      "match": "on-stop|quality.?gate|stop-gate|verify|^Stop\\b.*\\b(test|check)",
+      "plugin": "quality-guardrails",
+      "piece": "quality-gate",
+      "setting": "quality_gate.enabled: true, quality_gate.command: the command the hook ran"
+    },
+    {
+      "match": "token|budget|cost|model-guard",
+      "plugin": "quality-guardrails",
+      "piece": "token-guard",
+      "setting": "token_guard.enabled: true"
+    },
+    {
+      "match": "memory",
+      "plugin": "quality-guardrails",
+      "piece": "memory-nudge",
+      "setting": "on by default"
+    },
+    {
+      "match": "session-?(start|context)|status",
+      "plugin": "quality-guardrails",
+      "piece": "session-context",
+      "setting": "on by default"
+    },
+    {
+      "match": "post-index|blog|validate-post",
+      "plugin": "content-personal-website",
+      "piece": "validate-post-index",
+      "setting": "postsDir, indexFile in .claude/content-personal-website.json"
+    },
+    {
+      "match": "continuity",
+      "plugin": "content-ai-video",
+      "piece": "keyframe-reminder",
+      "setting": "on when the plugin is enabled"
+    },
+    {
+      "match": "generat|credits|ledger",
+      "plugin": "content-ai-video",
+      "piece": "price-batch, render-shot",
+      "setting": "the budget gate and the generation ledger are steps in these skills"
+    },
+    {
+      "match": "keyframe",
+      "plugin": "content-ai-video",
+      "piece": "keyframe-reminder",
+      "setting": "hooks.keyframeReminder"
+    },
+    {
+      "match": "format|prettier|ruff|black|gofmt|rustfmt|lint-?fix",
+      "plugin": "quality-guardrails",
+      "piece": "format-on-edit",
+      "setting": "format_on_edit.enabled: true; list the old hook's command in format_on_edit.commands if it is not one the hook finds by itself"
+    }
+  ],
+  "stays": {
+    "rule": "Plugins cannot carry rule files. Rules stay in .claude/rules/.",
+    "permissions": "Plugins cannot carry permission rules. They stay in .claude/settings.json.",
+    "claudeMd": "Project facts stay in CLAUDE.md."
+  },
+  "names": [
+    {
+      "match": "security-(auditor|engineer|reviewer|scan)|^sec-?review",
+      "piece": "quality-code-review:security-reviewer"
+    },
+    {
+      "match": "^qa|qa-(engineer|verifier)|^verif|tester$",
+      "piece": "quality-code-review:qa-verifier"
+    },
+    {
+      "match": "adversarial|red-?team|devil",
+      "piece": "quality-code-review:adversarial-reviewer"
+    },
+    {
+      "match": "code-?review|^reviewer$|pr-review",
+      "piece": "quality-code-review:code-reviewer"
+    },
+    {
+      "match": "frontend-review|ui-review",
+      "piece": "quality-code-review:frontend-reviewer"
+    },
+    {
+      "match": "board-review|review-board",
+      "piece": "quality-code-review:review-board"
+    },
+    {
+      "match": "^ship$|ship-check|pre-?merge",
+      "piece": "quality-code-review:ship-check"
+    },
+    {
+      "match": "dep(endency)?-audit|cve",
+      "piece": "quality-code-review:audit-dependencies"
+    },
+    {
+      "match": "engineering-manager|eng-manager|principal-engineer|staff-engineer",
+      "piece": "engineering-feature-delivery:architect"
+    },
+    {
+      "match": "architect|^cto$|engineering-lead|tech-lead",
+      "piece": "engineering-feature-delivery:architect"
+    },
+    {
+      "match": "planner|^plan$|implementation-plan",
+      "piece": "engineering-feature-delivery:planner"
+    },
+    {
+      "match": "debug",
+      "piece": "engineering-feature-delivery:debugger"
+    },
+    {
+      "match": "test-writer|write-tests",
+      "piece": "engineering-feature-delivery:test-writer"
+    },
+    {
+      "match": "frontend|front-end|ui-engineer|web-engineer",
+      "piece": "engineering-feature-delivery:frontend-engineer"
+    },
+    {
+      "match": "backend|back-end|api-engineer|server-engineer",
+      "piece": "engineering-feature-delivery:backend-engineer"
+    },
+    {
+      "match": "platform|devops|infra|sre",
+      "piece": "engineering-feature-delivery:platform-engineer"
+    },
+    {
+      "match": "\\bml\\b|ml-|machine-learning|ai-(engineer|retrieval)|retrieval|embedding",
+      "piece": "engineering-feature-delivery:ml-engineer"
+    },
+    {
+      "match": "(^|-)build$|build-plan|execute-plan|run-plan",
+      "piece": "engineering-feature-delivery:build-plan"
+    },
+    {
+      "match": "build-next|next-task",
+      "piece": "engineering-feature-delivery:build-next"
+    },
+    {
+      "match": "pipeline-stage|ship-stage",
+      "piece": "engineering-feature-delivery:add-pipeline-stage"
+    },
+    {
+      "match": "data-(plane|engineer|pipeline)|ingest|scraper|connector-dev",
+      "piece": "engineering-data-pipelines:data-engineer"
+    },
+    {
+      "match": "schema",
+      "piece": "engineering-data-pipelines:schema-architect"
+    },
+    {
+      "match": "\\bgis\\b|geospatial|\\bgeo\\b",
+      "piece": "engineering-data-pipelines:geospatial-analyst"
+    },
+    {
+      "match": "dsp|audio|signal",
+      "piece": "engineering-realtime-audio:dsp-reviewer"
+    },
+    {
+      "match": "usability|stage-control|gear",
+      "piece": "engineering-realtime-audio:stage-control-reviewer"
+    },
+    {
+      "match": "adb|android|device-loop",
+      "piece": "engineering-android-device:run-device-loop"
+    },
+    {
+      "match": "e2e|end-to-end|playwright",
+      "piece": "quality-e2e-testing:run-e2e"
+    },
+    {
+      "match": "legal|counsel|lawyer|terms",
+      "piece": "business-legal:legal-counsel"
+    },
+    {
+      "match": "trust|safety|moderation",
+      "piece": "business-legal:trust-safety-reviewer"
+    },
+    {
+      "match": "connector-compliance|source-compliance",
+      "piece": "business-legal:check-source-compliance"
+    },
+    {
+      "match": "compliance",
+      "piece": "business-legal:compliance-engineer"
+    },
+    {
+      "match": "product-(manager|owner|orchestrator|strategist)|business-analyst|^pm$|^cpo$|orchestrator",
+      "piece": "business-startup-team:product-manager"
+    },
+    {
+      "match": "design(er)?$|ux|product-designer",
+      "piece": "business-startup-team:product-designer"
+    },
+    {
+      "match": "market|growth|seo|gtm",
+      "piece": "business-startup-team:growth-marketer"
+    },
+    {
+      "match": "sales|account-exec",
+      "piece": "business-startup-team:sales-lead"
+    },
+    {
+      "match": "customer|success|support",
+      "piece": "business-startup-team:customer-success"
+    },
+    {
+      "match": "analyst|analytics|metrics",
+      "piece": "business-startup-team:data-analyst"
+    },
+    {
+      "match": "cost-(estimate|check)|estimate-(run-)?cost|run-cost",
+      "piece": "business-startup-team:estimate-run-cost"
+    },
+    {
+      "match": "budget|finops|cfo|finance|cost",
+      "piece": "business-startup-team:finance-controller"
+    },
+    {
+      "match": "ceo|founder|strategy|advisor|board|mentor|investor",
+      "piece": "business-startup-team:strategy-advisor"
+    },
+    {
+      "match": "community",
+      "piece": "business-startup-team:community-steward"
+    },
+    {
+      "match": "standup|stand-up",
+      "piece": "business-startup-team:standup"
+    },
+    {
+      "match": "roadmap",
+      "piece": "business-startup-team:roadmap"
+    },
+    {
+      "match": "prd|spec-writer",
+      "piece": "business-startup-team:write-prd"
+    },
+    {
+      "match": "blog|post|editor",
+      "piece": "content-personal-website:blog-editor"
+    },
+    {
+      "match": "tutorial",
+      "piece": "content-personal-website:create-tutorial"
+    },
+    {
+      "match": "course|lesson|syllabus|curriculum|research(er)?$",
+      "piece": "content-online-course:run-lesson-pipeline"
+    },
+    {
+      "match": "wiki|knowledge|decision-log|lessons",
+      "piece": "project-knowledge-base:use-knowledge-base"
+    },
+    {
+      "match": "likeness|character-ref|identity-ref",
+      "piece": "content-ai-video:train-character-reference"
+    }
+  ]
+}

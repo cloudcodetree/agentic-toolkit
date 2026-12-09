@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// The commit-msg step: strips tool attribution when asked, then holds the message rules.
+// Usage and exit codes: lib/gate-message.mjs.
+import('./lib/gate-message.mjs').then((m) => m.cli(process.argv.slice(2)));

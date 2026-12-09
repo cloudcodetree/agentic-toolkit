@@ -1,0 +1,10 @@
+# Action pins in the workflows. This repo has no package dependencies. An Actions bump rewrites a
+# workflow, so a person merges it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: chore

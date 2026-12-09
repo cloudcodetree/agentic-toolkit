@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Whether CI may merge a green Dependabot update by itself.
+// Usage and exit codes: lib/gate-dep-merge.mjs.
+import('./lib/gate-dep-merge.mjs').then((m) => m.cli(process.argv.slice(2)));

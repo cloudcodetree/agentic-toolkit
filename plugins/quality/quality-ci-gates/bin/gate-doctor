@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Whether this checkout can run its gates: tools, versions, hooks, settings. Installs nothing.
+// Usage and exit codes: lib/gate-doctor.mjs.
+import('./lib/gate-doctor.mjs').then((m) => m.cli(process.argv.slice(2)));

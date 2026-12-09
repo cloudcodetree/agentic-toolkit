@@ -1,0 +1,36 @@
+**You will build and preview this site locally, then check that the build is safe to ship.**
+
+<Callout tone="tip">
+Every command below was run on a fresh copy of this site. If your output differs, stop at that step and compare.
+</Callout>
+
+## What you will be able to do
+
+- Start the site on your machine.
+- Build the production export.
+- Read the checks the build runs.
+
+## Step 1: start the site
+
+```
+pnpm install
+pnpm run dev
+```
+
+Open the address it prints. You should see the home page with the latest posts.
+
+## Step 2: build it
+
+```
+pnpm run build
+```
+
+The last line reads `built a production site in out/`.
+
+## Check yourself
+
+Before you read on: which check stops a draft lesson from reaching production? The answer is the build variant check, which fails if any draft page is in `out/`.
+
+## Where to go next
+
+Write a post and publish it with `site-publish`.

@@ -1,0 +1,11 @@
+{
+  "wiki_dir": "{{wiki_dir}}",
+  "hub": "{{hub}}",
+  "index": "{{index}}",
+  "stale_after_days": 90,
+  "research_stale_after_days": 30,
+  "max_page_lines": 600,
+  "ignore": [],
+  "default_owner": "{{owner}}",
+  "session_brief": false
+}

@@ -1,0 +1,8 @@
+{
+  "name": "quality-code-review",
+  "version": "0.1.0",
+  "description": "Review a change before it merges: code, security, adversarial and QA reviewers with one verdict format, plus whole-project audits.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

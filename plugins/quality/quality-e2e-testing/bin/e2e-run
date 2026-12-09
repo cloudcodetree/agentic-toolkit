@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+// See lib/cli.mjs for what this command does, or run it with --help.
+import('./lib/cli.mjs').then(cli => cli.start('e2e-run'));

@@ -1,0 +1,38 @@
+#!/bin/sh
+# @NAME@ @VERSION@ for Linux, into your own folders, no root needed: the app in
+# ~/.local/opt/@FILE@ and a menu entry that also opens @SCHEME@:// links (sign-in redirects).
+# ./uninstall.sh removes both again. Your saved data lives elsewhere and stays.
+# Filled by `xplat-package fill packaging/linux/install.sh.in --env <env> --version <x.y.z>`.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+name='@NAME@'
+id='@ID@'
+scheme='@SCHEME@'
+file='@FILE@'
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+opt="$HOME/.local/opt/$file"
+apps="$data/applications"
+
+[ -x "$here/app/$file" ] || { echo "install: no app/$file beside this script" >&2; exit 1; }
+rm -rf "${opt:?}"
+mkdir -p "$opt" "$apps"
+cp -R "$here/app/." "$opt/"
+
+entry="$apps/$id.desktop"
+{
+    echo '[Desktop Entry]'
+    echo 'Type=Application'
+    echo "Name=$name"
+    echo "Exec=\"$opt/$file\" %u"
+    echo "Icon=$opt/icon.png"
+    echo 'Categories=Utility;'
+    echo "MimeType=x-scheme-handler/$scheme;"
+    echo 'Terminal=false'
+} >"$entry"
+
+# Register the link scheme; both tools are optional on a minimal desktop.
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$apps" >/dev/null 2>&1 || true; fi
+if command -v xdg-mime >/dev/null 2>&1; then xdg-mime default "$id.desktop" "x-scheme-handler/$scheme" >/dev/null 2>&1 || true; fi
+
+echo "$name installed in $opt"

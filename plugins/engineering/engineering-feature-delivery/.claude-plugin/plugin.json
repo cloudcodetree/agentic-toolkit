@@ -1,0 +1,8 @@
+{
+  "name": "engineering-feature-delivery",
+  "version": "0.1.0",
+  "description": "Plan, build, debug and test features: architecture, test-first plans, builder roles, and the loop from spec to working code.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

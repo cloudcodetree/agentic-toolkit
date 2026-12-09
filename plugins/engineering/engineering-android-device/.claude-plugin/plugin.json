@@ -1,0 +1,8 @@
+{
+  "name": "engineering-android-device",
+  "version": "0.1.0",
+  "description": "Build, install, run and debug your app on a real Android phone from the command line, including wireless pairing.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

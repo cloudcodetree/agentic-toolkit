@@ -1,0 +1,1 @@
+{"type":"object","properties":{"verdicts":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"verdict":{"type":"string","enum":["pass","doubt"]},"why":{"type":"string"},"rule":{"type":"string"}},"required":["id","verdict","why"]}}},"required":["verdicts"]}

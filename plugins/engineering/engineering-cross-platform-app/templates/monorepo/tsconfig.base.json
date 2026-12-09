@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@shared/core": ["./libs/core/src/index.ts"],
+      "@shared/host": ["./libs/host/src/index.ts"],
+      "@shared/services": ["./libs/services/src/index.ts"],
+      "@shared/ui": ["./libs/ui/src/index.ts"],
+      "@shared/i18n": ["./libs/i18n/src/t.ts"]
+    }
+  }
+}

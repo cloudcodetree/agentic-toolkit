@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-env: say which expected environment names are set, and how long each value is, without
+// printing any value. Usage: site-env [--expect NAME,NAME] [--files .env,.env.local] [--process]
+import('./lib/env.mjs').then((m) => m.cli(process.argv.slice(2)));

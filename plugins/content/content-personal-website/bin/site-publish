@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-publish: publish Markdown drafts as blog posts through one path, then run the
+// project's checks and generators. Rolls back on failure. Run with --help for options.
+import('./lib/publish.mjs').then((m) => m.cli(process.argv.slice(2)));

@@ -1,0 +1,9 @@
+{
+  "Click New note to write your first note.": "Click New note to write your first note.",
+  "No notes yet": "No notes yet",
+  "Tap the plus button to write your first note.": "Tap the plus button to write your first note.",
+  "{{count}} notes": {
+    "one": "{{count}} note",
+    "other": "{{count}} notes"
+  }
+}

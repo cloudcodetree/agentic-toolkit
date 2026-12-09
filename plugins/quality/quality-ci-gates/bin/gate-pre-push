@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// The push gate: scans, the project's checks and the AI review, on a worktree of the pushed commit.
+// Usage and exit codes: lib/gate-pre-push.mjs.
+import('./lib/gate-pre-push.mjs').then((m) => m.cli(process.argv.slice(2)));

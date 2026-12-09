@@ -1,0 +1,9 @@
+#!/bin/bash
+# post-commit: when autopush.enabled is on, schedules a push of this commit after
+# autopush.delay_minutes; a newer commit restarts the clock, so a burst of commits costs one gate
+# run. A session worktree's branch never autopushes. NO_AUTOPUSH=1 skips it. Never fails a commit.
+set -u
+# shellcheck source=find-gates
+. "$(dirname "$0")/find-gates"
+gate gate-autopush schedule || true
+exit 0

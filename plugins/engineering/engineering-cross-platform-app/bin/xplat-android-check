@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-android-check: store-readiness checks for an Android build. `align` holds every 64-bit
+// native library to the 16 KB page size, `permissions` holds the requested permissions to an
+// allowlist, `bundle-match` holds an App Bundle to the APK the other checks passed.
+// Run `xplat-android-check` with no arguments for usage.
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'android.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

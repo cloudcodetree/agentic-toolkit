@@ -1,0 +1,35 @@
+{
+  // One Worker serves the static export in out/ through Workers Static Assets.
+  // worker/index.mjs runs only for run_worker_first paths and asset misses.
+  "name": "{{SITE_SLUG}}",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-08-20",
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    // The export writes /x/index.html; /x redirects to /x/ like the links do.
+    "html_handling": "force-trailing-slash",
+    // Serve out/404.html on a miss instead of a bare 404.
+    "not_found_handling": "404-page",
+    // Only the multi-topic feed needs code. Everything else is a file at the edge.
+    "run_worker_first": ["/blog/feed.xml"]
+  },
+  // Keep logs, but not one line per request: URLs can carry what a reader looked for.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
+  // A route, not a custom domain: it needs the proxied apex record that infra/dns.tf creates.
+  "routes": [{ "pattern": "{{SITE_DOMAIN}}/*", "zone_name": "{{SITE_DOMAIN}}" }],
+  "env": {
+    // The preview Worker: deploy a preview build here (pnpm run build:preview), never a production one.
+    "preview": {
+      "name": "{{SITE_SLUG}}-preview",
+      "routes": [{ "pattern": "preview.{{SITE_DOMAIN}}", "custom_domain": true }],
+      "assets": {
+        "directory": "./out",
+        "binding": "ASSETS",
+        "html_handling": "force-trailing-slash",
+        "not_found_handling": "404-page",
+        "run_worker_first": ["/blog/feed.xml"]
+      }
+    }
+  }
+}

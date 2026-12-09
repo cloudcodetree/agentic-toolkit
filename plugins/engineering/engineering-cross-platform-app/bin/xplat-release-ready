@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-release-ready: the gates every store release passes before the build starts. Nothing
+// uncommitted would ship, HEAD is on the release ref, the version files agree, and the build
+// number (commit count plus an offset) is printed. --local reports without failing, for a try.
+// Usage: xplat-release-ready [--ref origin/main] [--fetch] [--local]
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'release.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

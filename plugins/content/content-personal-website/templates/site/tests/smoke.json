@@ -1,0 +1,16 @@
+{
+  "cases": [
+    { "path": "/", "status": 200, "contentType": "text/html", "bodyIncludes": "<html" },
+    { "path": "/about/", "status": 200, "contentType": "text/html" },
+    { "path": "/about", "status": [301, 307, 308], "location": "/about/" },
+    { "path": "/blog/", "status": 200, "contentType": "text/html" },
+    { "path": "/tutorials/", "status": 200, "contentType": "text/html" },
+    { "path": "/projects/", "status": 200, "contentType": "text/html" },
+    { "path": "/feed.xml", "status": 200, "bodyIncludes": "<rss" },
+    { "path": "/sitemap.xml", "status": 200, "bodyIncludes": "<urlset" },
+    { "path": "/robots.txt", "status": 200, "bodyIncludes": "Sitemap:", "preview": { "bodyIncludes": "Disallow: /" } },
+    { "path": "/search-index.json", "status": 200, "contentType": "json" },
+    { "path": "/tutorials/a-lesson-in-progress/", "status": 404, "preview": { "status": 200 } },
+    { "path": "/definitely-not-a-page/", "status": 404 }
+  ]
+}

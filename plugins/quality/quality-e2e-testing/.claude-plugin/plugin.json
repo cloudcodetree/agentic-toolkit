@@ -1,0 +1,8 @@
+{
+  "name": "quality-e2e-testing",
+  "version": "0.1.0",
+  "description": "End-to-end test your web app in a real browser from plain JSON scenarios, have Claude judge every checkpoint screenshot, and get one self-contained HTML report with a video of each run.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

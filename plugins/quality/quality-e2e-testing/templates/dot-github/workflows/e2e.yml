@@ -1,0 +1,130 @@
+name: e2e
+
+# The web app end to end on a runner: every scenario (or the ones named), the judge, the report,
+# and an issue for each bug a machine proved. Weekly when main has moved, on demand, and on a
+# version tag. Sessions run only what their change touches; this run is the full suite.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Scenario ids, comma-separated (empty runs every one)
+        type: string
+        default: ''
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+env:
+  # Where the runner fetches the e2e scripts: the git URL of the plugin marketplace that holds
+  # quality-e2e-testing, and the plugin's folder inside it.
+  E2E_PLUGIN_REPO: REPLACE_WITH_THE_MARKETPLACE_GIT_URL
+  E2E_PLUGIN_PATH: plugins/quality/quality-e2e-testing
+  # Required. The full 40-character commit SHA of that marketplace to run, set as a repository
+  # variable (Settings, Secrets and variables, Actions, Variables). The job holds the judge's token
+  # and can write issues, so it runs reviewed code only. Move the pin forward by hand after review.
+  E2E_PLUGIN_REF: ${{ vars.E2E_PLUGIN_REF }}
+
+jobs:
+  moved:
+    name: Has main moved?
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow e2e.yml --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+          if [ "$last" = "$GITHUB_SHA" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
+  run:
+    name: Web app end to end
+    needs: moved
+    if: needs.moved.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # The judge gets its own cap below, so the report and the issues always get their time.
+    timeout-minutes: 120
+    steps:
+      # Pin every action below by full commit SHA, not by tag: a tag can be moved. Look each SHA up
+      # on the action's releases page, then keep the version in a trailing comment.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The same build the e2e target serves. Keep it in step with targets.local.build.
+      - name: Build the app
+        run: npm run build
+      - run: npx playwright install --with-deps chromium
+      # Pin a version here if your organization requires it.
+      - name: Install the Claude command line
+        run: npm install --global @anthropic-ai/claude-code
+      - name: Fetch the e2e scripts
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$E2E_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "E2E_PLUGIN_REF is missing or is not a full 40-character commit SHA. Set it as a repository variable to the reviewed commit of the plugin marketplace." >&2
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/e2e-plugin"
+          cd "$RUNNER_TEMP/e2e-plugin"
+          git init --quiet
+          git fetch --quiet --depth 1 "$E2E_PLUGIN_REPO" "$E2E_PLUGIN_REF"
+          git checkout --quiet FETCH_HEAD
+          if [ "$(git rev-parse HEAD)" != "$E2E_PLUGIN_REF" ]; then
+            echo "The fetched commit is not E2E_PLUGIN_REF." >&2
+            exit 1
+          fi
+          echo "$RUNNER_TEMP/e2e-plugin/$E2E_PLUGIN_PATH/bin" >> "$GITHUB_PATH"
+      - name: Check the scenario files
+        run: e2e-select --check
+      - name: Run the scenarios
+        id: scenarios
+        continue-on-error: true
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then export E2E_ONLY="$ONLY"; else export E2E_ALL=1; fi
+          e2e-run
+      - name: Judge
+        if: always()
+        timeout-minutes: 45
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: e2e-judge
+      - name: Report
+        id: report
+        if: always()
+        run: e2e-report || echo "failed=true" >> "$GITHUB_OUTPUT"
+      - name: Summary
+        if: always()
+        run: cat e2e/out/run/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: e2e/out/run
+          retention-days: 7
+      - name: File issues
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: e2e-issues
+      - name: The run's verdict
+        if: always() && (steps.report.outputs.failed == 'true' || steps.scenarios.outcome == 'failure')
+        run: exit 1

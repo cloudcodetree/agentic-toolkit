@@ -1,0 +1,29 @@
+{
+  "releasedSeries": ["Getting Started"],
+  "tutorials": [
+    {
+      "slug": "your-first-lesson",
+      "series": "Getting Started",
+      "part": 1,
+      "title": "Your first lesson",
+      "excerpt": "How a lesson is laid out: a promise, the steps, a check after each step, and where to go next.",
+      "date": "2026-01-20",
+      "tags": ["Tutorial", "Web"],
+      "readTime": 5,
+      "type": "verified",
+      "draft": false
+    },
+    {
+      "slug": "a-lesson-in-progress",
+      "series": "Getting Started",
+      "part": 2,
+      "title": "A lesson in progress",
+      "excerpt": "A draft. It builds, but it has no public page until its draft flag is cleared.",
+      "date": "2026-01-27",
+      "tags": ["Tutorial"],
+      "readTime": 5,
+      "type": "verified",
+      "draft": true
+    }
+  ]
+}

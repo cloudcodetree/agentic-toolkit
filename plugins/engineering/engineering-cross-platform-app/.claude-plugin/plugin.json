@@ -1,0 +1,8 @@
+{
+  "name": "engineering-cross-platform-app",
+  "version": "0.1.0",
+  "description": "Build one app for iPhone, Android, Mac, Windows, Linux and the web from one codebase, and ship it to the app stores with store-readiness checks.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

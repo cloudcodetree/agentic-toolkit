@@ -1,0 +1,7 @@
+# Copy to .env and fill in. .env is gitignored and denied to Claude.
+# Check it with: site-env   (prints names and lengths, never values)
+
+# API token with Workers Scripts edit, Workers R2 Storage edit, Zone DNS edit and Zone settings edit.
+CLOUDFLARE_API_TOKEN=
+# Account id. Not a secret, but kept here so scripts and infra read one place.
+CLOUDFLARE_ACCOUNT_ID=

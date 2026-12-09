@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Credentials, forbidden paths, line rules, licence headers and message rules on what a change adds.
+// Usage and exit codes: lib/gate-scan.mjs.
+import('./lib/gate-scan.mjs').then((m) => m.cli(process.argv.slice(2)));

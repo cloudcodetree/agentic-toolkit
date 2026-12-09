@@ -1,0 +1,8 @@
+{
+  "name": "business-legal",
+  "version": "0.1.0",
+  "description": "Check a feature, data source or contract for legal risk, build compliance into the code, and state legal rules and deadlines accurately.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

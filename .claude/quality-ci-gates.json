@@ -1,0 +1,45 @@
+{
+  "main_branch": "main",
+  "remote": "origin",
+  "secrets": { "enabled": true, "extra_patterns": [], "allow_paths": [] },
+  "content": {
+    "forbidden_paths": [
+      "CLAUDE.local.md",
+      ".claude/settings.local.json",
+      "tools/harvest/.data/*",
+      "docs/research/raw-reddit/*",
+      "!docs/research/raw-reddit/.gitignore"
+    ],
+    "presets": ["private-facts"],
+    "skip_paths": [
+      "*/tests/*",
+      "plugins/engineering/engineering-cross-platform-app/templates/monorepo/packaging/windows/installer.nsi"
+    ],
+    "rules": []
+  },
+  "message": { "strip_ai_attribution": false, "require_trailer": [], "together": [] },
+  "headers": { "text": "" },
+  "ratchets": [],
+  "pre_commit": {
+    "commands": ["node tools/harvest/bin/harvest.mjs public --staged"]
+  },
+  "pre_push": {
+    "commands": [
+      "node tools/harvest/bin/harvest.mjs public ${GATE_SINCE:---tree}",
+      "node --test tools/harvest/test/",
+      "node --test 'plugins/*/*/tests/*.test.mjs'",
+      "node tools/harvest/bin/validate.mjs ${CI:+--lint-only}",
+      "node plugins/project/project-knowledge-base/bin/kb-check"
+    ],
+    "commands_when": []
+  },
+  "review": {
+    "enabled": true,
+    "model": "sonnet",
+    "strong_model": "opus",
+    "strong_paths": ["docs/*", "CLAUDE.md", "plugins/*/README.md"],
+    "skip_docs_only": false
+  },
+  "autopush": { "enabled": false, "delay_minutes": 15 },
+  "worktree": { "session_start": false, "main_checkout_commits": "allow", "link": [] }
+}

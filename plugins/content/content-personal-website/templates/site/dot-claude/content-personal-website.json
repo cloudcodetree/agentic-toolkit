@@ -1,0 +1,8 @@
+{
+  "postsDir": "content/posts",
+  "indexFile": "index.json",
+  "requiredFields": ["id", "title", "excerpt", "date", "tags"],
+  "forbidFrontmatter": true,
+  "draftsDir": "drafts",
+  "tutorialsDir": "content/tutorials"
+}

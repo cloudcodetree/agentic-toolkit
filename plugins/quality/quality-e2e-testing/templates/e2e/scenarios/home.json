@@ -1,0 +1,9 @@
+{
+  "id": "home",
+  "title": "The first screen loads whole at a phone's size and a desktop's",
+  "sizes": ["phone", "wide"],
+  "covers": ["src/**"],
+  "steps": [
+    { "check": "The first screen shows the app's main content and its navigation, with no text cut off and nothing overlapping" }
+  ]
+}

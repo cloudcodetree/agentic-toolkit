@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// site-unpublish: remove a post, record a tombstone with the reason, and rerun the project's
+// checks. Usage: site-unpublish <post-id> --reason "why" [--dry-run]
+import('./lib/unpublish.mjs').then((m) => m.cli(process.argv.slice(2)));

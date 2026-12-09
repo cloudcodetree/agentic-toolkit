@@ -1,0 +1,120 @@
+{
+  "marketplace": "agentic-toolkit",
+  "plugins": [
+    {
+      "name": "quality-guardrails",
+      "code": true,
+      "why": "Hooks that refuse secrets, force-pushes to protected branches, --no-verify and production config writes"
+    },
+    {
+      "name": "quality-code-review",
+      "code": true,
+      "why": "Reviewers and a pre-merge gate that report in one shared format"
+    },
+    {
+      "name": "engineering-feature-delivery",
+      "code": true,
+      "why": "Planner, debugger, test writer and builder agents for day-to-day changes"
+    },
+    {
+      "name": "content-personal-website",
+      "why": "Blog posts, tutorials and courses with an index check",
+      "signals": {
+        "deps": ["astro", "gatsby", "@docusaurus/core", "hexo", "@11ty/eleventy", "vitepress", "vuepress", "nextra", "mkdocs", "mkdocs-material", "pelican"],
+        "files": ["astro.config.*", "gatsby-config.*", "docusaurus.config.*", "hugo.toml", "hugo.yaml", "_config.yml", ".eleventy.js", "eleventy.config.*", "mkdocs.yml"],
+        "dirs": ["content/posts", "content/blog", "src/content/blog", "_posts", "posts", "blog"]
+      },
+      "hints": {
+        "deps": ["next", "nuxt", "@sveltejs/kit", "@remix-run/react", "react-dom", "vue", "svelte"],
+        "files": ["index.html"]
+      }
+    },
+    {
+      "name": "content-online-course",
+      "why": "Build a course: research once, write once, adapt to blog, video and talk",
+      "signals": {
+        "files": ["syllabus.md", "syllabus.json"],
+        "dirs": ["course", "courses", "lessons", "content/courses"]
+      }
+    },
+    {
+      "name": "content-ai-video",
+      "why": "Staged film and video production with continuity and budget gates",
+      "signals": {
+        "files": ["bible.md", "shots.md", "production/generations.jsonl"],
+        "dirs": ["storyboard", "keyframes"]
+      }
+    },
+    {
+      "name": "engineering-android-device",
+      "why": "Build, install, launch and inspect on a physical Android device",
+      "signals": {
+        "deps": ["react-native", "expo", "@capacitor/android"],
+        "files": ["AndroidManifest.xml", "app/src/main/AndroidManifest.xml", "app/build.gradle", "app/build.gradle.kts", "android/app/build.gradle", "android/app/build.gradle.kts"]
+      }
+    },
+    {
+      "name": "engineering-realtime-audio",
+      "why": "Reviews for audio-thread safety, numerics and latency",
+      "signals": {
+        "deps": ["cpal", "rodio", "nih_plug", "nih-plug", "sounddevice", "pyaudio", "tone", "standardized-audio-context"],
+        "files": ["*.jucer"],
+        "contains": [{ "file": "CMakeLists.txt", "pattern": "juce" }]
+      }
+    },
+    {
+      "name": "engineering-data-pipelines",
+      "why": "Ingestion adapters, one schema source of truth and honest analysis",
+      "signals": {
+        "deps": ["scrapy", "crawlee", "cheerio", "dbt-core", "apache-airflow", "prefect", "dagster", "geopandas", "shapely"],
+        "files": ["dbt_project.yml"],
+        "dirs": ["scrapers", "ingest", "ingestion", "pipelines", "etl"]
+      },
+      "hints": {
+        "deps": ["pandas", "polars", "beautifulsoup4"]
+      }
+    },
+    {
+      "name": "business-startup-team",
+      "why": "Product, growth and finance roles with specs, roadmap and launch rituals",
+      "signals": {
+        "dirs": ["docs/prds", "docs/prd", "docs/gtm", "docs/launches"]
+      },
+      "hints": {
+        "files": ["ROADMAP.md", "docs/roadmap.md", "docs/pricing.md", "docs/vision.md"]
+      }
+    },
+    {
+      "name": "business-legal",
+      "why": "Legal risk review, licence and terms checks, compliance as code",
+      "signals": {
+        "dirs": ["docs/legal", "legal"]
+      },
+      "hints": {
+        "files": ["PRIVACY.md", "TERMS.md", "docs/privacy.md", "docs/terms.md"]
+      }
+    }
+  ],
+  "mcp": [
+    {
+      "name": "GitHub server",
+      "when": { "files": [".github"], "contains": [{ "file": ".git/config", "pattern": "github\\.com" }] },
+      "how": "Read-only mode and a fine-grained token scoped to this one repository. Keep the token in the environment, never in .mcp.json."
+    },
+    {
+      "name": "Library documentation server",
+      "when": { "code": true },
+      "how": "Pulls current library docs into context. Put no private names in its queries."
+    },
+    {
+      "name": "Browser automation server",
+      "when": { "deps": ["react-dom", "vue", "svelte", "next", "nuxt", "astro", "@sveltejs/kit", "vite"], "files": ["index.html"] },
+      "how": "Load it only for UI work. Pages it reads are untrusted input."
+    },
+    {
+      "name": "Postgres server",
+      "when": { "deps": ["pg", "postgres", "psycopg", "psycopg2", "psycopg2-binary", "asyncpg", "sqlx", "tokio-postgres", "github.com/jackc/pgx"] },
+      "how": "Restricted mode, a read-only database role, never a production database."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "engineering-data-pipelines",
+  "version": "0.1.0",
+  "description": "Pull data from APIs, feeds and websites into one clean schema, legally and politely, and analyse it honestly.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "content-personal-website",
+  "version": "0.2.0",
+  "description": "Build and run a personal website - blog, project portfolio, tutorials and resume - published from Markdown as a fast, secure, cheap static site, with one-command publishing, feeds, search and optional edge hosting.",
+  "author": { "name": "Chris Harper" }
+}

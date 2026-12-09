@@ -1,0 +1,17 @@
+{
+  "name": "app-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "libs/*"
+  ],
+  "scripts": {
+    "check:structure": "xplat-structure",
+    "check:env": "xplat-env table",
+    "check:i18n": "xplat-i18n extract --check && xplat-i18n check && xplat-i18n literals --strict",
+    "check": "npm run check:structure && npm run check:env && npm run check:i18n",
+    "i18n:extract": "xplat-i18n extract"
+  }
+}

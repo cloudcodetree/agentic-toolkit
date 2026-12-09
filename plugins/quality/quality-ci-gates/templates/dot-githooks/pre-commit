@@ -1,0 +1,12 @@
+#!/bin/bash
+# pre-commit: the index is judged before the commit exists. Credentials, forbidden paths, line
+# rules, licence headers on new files, the main-checkout rule and the project's quick checks, all
+# set in .claude/quality-ci-gates.json. A gate that cannot run blocks: `git commit --no-verify` is
+# the only way past, and the push gate reads the commit again.
+set -u
+# shellcheck source=find-gates
+. "$(dirname "$0")/find-gates"
+gate gate-pre-commit && exit 0
+status=$?
+[ "$status" = 2 ] && echo "[pre-commit] BLOCKED: the gate could not run (above)"
+exit 1

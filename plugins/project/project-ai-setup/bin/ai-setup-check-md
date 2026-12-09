@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// Check a CLAUDE.md for what does not belong in it. One finding per line, then a verdict.
+// Valid as CommonJS and as an ES module, so it runs the same with or without a package.json above it.
+const { realpathSync } = process.getBuiltinModule('node:fs');
+const { dirname, join } = process.getBuiltinModule('node:path');
+const { pathToFileURL } = process.getBuiltinModule('node:url');
+const lib = join(dirname(realpathSync(process.argv[1])), 'lib', 'check-md.mjs');
+import(pathToFileURL(lib).href)
+  .then((m) => m.main(process.argv.slice(2)))
+  .then((code) => { process.exitCode = code; }, (error) => { console.error(`ai-setup-check-md: ${error.message}`); process.exitCode = 2; });

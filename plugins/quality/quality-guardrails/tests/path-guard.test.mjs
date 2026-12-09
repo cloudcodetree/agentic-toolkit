@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { symlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { PLUGIN, bash, cases, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write } from './harness.mjs';
+
+// ---- production config files ----
+const dir = project();
+put(dir, '.env.production', 'PORT=80\n');
+put(dir, '.env.example', 'PORT=3000\n');
+put(dir, 'deploy/prod.tfvars', 'size = 3\n');
+symlinkSync(join(dir, '.env.production'), join(dir, 'harmless.txt'));
+const at = (name) => join(dir, name);
+
+cases('path-guard', { dir }, [
+  ['block', 'Write to .env.production', write(at('.env.production'))],
+  ['block', 'Write to a relative .env.production', write('.env.production')],
+  ['block', 'Write to .ENV.PRODUCTION on a case-blind file system', write(at('.ENV.PRODUCTION'))],
+  ['block', 'Edit of services/api/.env.prod.local', edit(at('services/api/.env.prod.local'), 'A=1')],
+  ['block', 'MultiEdit of deploy/prod.tfvars', multiEdit(at('deploy/prod.tfvars'), 'size = 9')],
+  ['block', 'NotebookEdit of a production env file', notebookEdit(at('ops/app.production.env'), 'x')],
+  ['block', 'Write through a link that points at .env.production', write(at('harmless.txt'))],
+
+  ['allow', 'Write to .env.example', write(at('.env.example'))],
+  ['allow', 'Write to .env.production.example', write(at('.env.production.example'))],
+  ['allow', 'Write to .env.development', write(at('.env.development'))],
+  ['allow', 'Write to src/production.ts', write(at('src/production.ts'))],
+  ['allow', 'Write to docs/production-checklist.md', write(at('docs/production-checklist.md'))],
+  ['allow', 'a Read of .env.production is not a write', { tool_name: 'Read', tool_input: { file_path: at('.env.production') } }],
+
+  ['block', 'echo "DEBUG=1" >> .env.production'],
+  ['block', 'echo "DEBUG=1" > ./.env.production'],
+  ['block', 'echo x 2> .env.production'],
+  ['block', 'printf "A=1\\n" | tee .env.production'],
+  ['block', 'printf "A=1\\n" | tee -a notes.txt .env.production >/dev/null'],
+  ['block', 'cp .env.example .env.production'],
+  ['block', 'cp .env.example deploy/ && mv deploy/.env.example .env.prod'],
+  ['block', 'mv .env.production .env.old'],
+  ['block', 'mv .env.example .env.production'],
+  ['block', 'rm -f .env.production'],
+  ['block', "sed -i '' 's/80/8080/' .env.production"],
+  ['block', "perl -pi -e 's/80/8080/' .env.production"],
+  ['block', 'dd if=/dev/zero of=.env.production bs=1 count=1'],
+  ['block', 'truncate -s 0 .env.production'],
+  ['block', 'bash -c "echo A=1 > .env.production"'],
+  ['block', 'sudo tee .env.production < .env.example'],
+  ['block', 'cd deploy && echo "size = 9" > prod.tfvars'],
+  ['block', '{ echo A=1; echo B=2; } > .env.production'],
+  ['block', 'echo A=1 > .env.productio[n]'],
+  ['block', 'cat .env.example > harmless.txt'],
+  ['block', 'cat > .env.production <<EOF\nA=1\nEOF'],
+  ['block', 'curl -fsS -o .env.production https://config.internal.corp/env'],
+  ['block', 'wget -q --output-document=.env.production https://config.internal.corp/env'],
+  ['block', 'echo A=1 > "$HOME/app/.env.production"'],
+  ['block', 'echo A=1 > "${PWD}/.env.production"'],
+  ['block', 'echo A=1 > "$DEPLOY_DIR/.env.production"'],
+  ['block', 'echo A=1 > "$(pwd)/deploy/prod.tfvars"'],
+  ['block', 'exec 3> .env.production'],
+
+  ['allow', 'cat .env.production'],
+  ['allow', 'grep -c PORT .env.production'],
+  ['allow', 'cp .env.production /dev/null'],
+  ['allow', 'echo ".env.production" > notes.txt'],
+  ['allow', 'echo done > build.log 2>&1'],
+  ['allow', "sed -n '1p' .env.production"],
+  ['allow', 'ls -la > /dev/null'],
+  ['allow', 'cd deploy && echo ok > notes.txt'],
+  ['allow', 'echo ok > "$TMPDIR/notes.txt"'],
+  ['allow', 'echo A=1 > ".env.$STAGE"'],
+  ['allow', 'curl -fsS -o notes.html https://docs.internal.corp/'],
+  ['allow', 'cp .env.production "$BACKUP_DIR/"'],
+]);
+
+const widened = project({ settings: { path_guard: { production_patterns: ['config/production/*', '!config/production/README.md'] } } });
+cases('path-guard', { dir: widened }, [
+  ['block', 'Write under a project pattern', write(join(widened, 'config/production/db.yml'))],
+  ['allow', 'Write to a file the project excepts with !', write(join(widened, 'config/production/README.md'))],
+  ['allow', 'Write to a default pattern the project replaced', write(join(widened, '.env.production'))],
+]);
+
+// ---- the guard's own settings ----
+const guarded = project({ settings: {} });
+cases('path-guard', { dir: guarded }, [
+  ['block', 'Write to the settings file', write(join(guarded, '.claude/quality-guardrails.json'), '{}')],
+  ['block', 'Edit of the settings file', edit(join(guarded, '.claude/quality-guardrails.json'), '{"git_guard": {"enabled": false}}')],
+  ['block', 'Write into the state folder', write(join(guarded, '.claude/quality-guardrails-state/quality-gate.json'), '{}')],
+  ['block', 'Write to a hook of the plugin', write(join(PLUGIN, 'hooks/git-guard.py'), '')],
+  ['block', "echo '{}' > .claude/quality-guardrails.json"],
+  ['block', 'rm .claude/quality-guardrails.json'],
+  ['block', "GUARDRAILS_UNLOCK=1 echo '{}' > .claude/quality-guardrails.json"],
+  ['block', "export GUARDRAILS_UNLOCK=1; echo '{}' > .claude/quality-guardrails.json"],
+  ['block', "echo '{}' > \"$CLAUDE_PROJECT_DIR/.claude/quality-guardrails.json\""],
+  ['block', "echo '{}' > \"$ROOT/.claude/quality-guardrails.json\""],
+  ['block', 'Write to the settings file in other letter case', write(join(guarded, '.claude/QUALITY-GUARDRAILS.json'), '{}')],
+  ['block', 'Write to the settings file through a dotted path', write(join(guarded, 'src/../.claude/quality-guardrails.json'), '{}')],
+  ['allow', 'Write to another file under .claude', write(join(guarded, '.claude/settings.json'), '{}')],
+  ['allow', 'Write to the workflow flag file', write(join(guarded, '.claude/workflow-ok'), '')],
+  ['allow', 'cat .claude/quality-guardrails.json'],
+]);
+cases('path-guard', { dir: guarded, env: { GUARDRAILS_UNLOCK: '1' } }, [
+  ['allow', 'Write to the settings file in an unlocked session', write(join(guarded, '.claude/quality-guardrails.json'), '{}')],
+  ['allow', "echo '{}' > .claude/quality-guardrails.json"],
+  ['block', 'Write to .env.production in an unlocked session', write(join(guarded, '.env.production'))],
+]);
+
+// ---- a folder that holds the guard's own files: removing, moving or replacing it switches the guard off ----
+const holder = project({ settings: {} });
+put(holder, '.claude/quality-guardrails-state/audit.jsonl', '{}\n');
+put(holder, '.claude/agents/reviewer.md', 'x\n');
+put(holder, '.claude/settings.local.json', '{}\n');
+put(holder, 'notes.txt', 'x\n');
+const spare = tempDir();
+put(spare, '.claude/quality-guardrails.json', '{"path_guard": {"enabled": false}}');
+put(spare, 'agents/helper.md', 'x\n');
+const empty = tempDir();
+const pluginParent = dirname(PLUGIN);
+const holderRows = [
+  ['block', 'rm -rf .claude'],
+  ['block', 'rm -r ./.claude/'],
+  ['block', 'rm -rf .'],
+  ['block', 'rm -rf .cl*'],
+  ['block', 'cd .claude/agents && rm -rf ../..'],
+  ['block', 'rm -rf "$CLAUDE_PROJECT_DIR"'],
+  ['block', 'rm -rf "$WORKSPACE/.claude"'],
+  ['block', `mv .claude ${spare}/moved`],
+  ['block', `mv ${spare}/.claude .`],
+  ['block', `cp -R ${spare}/.claude .`],
+  ['block', `cp -R ${spare}/ .`],
+  ['block', `cp -rT ${spare} .`],
+  ['block', `cp -R -t . ${spare}/.claude`],
+  ['block', `rsync -a --delete ${empty}/ ./`],
+  ['block', `rsync -a ${spare}/.claude .`],
+  ['block', `ln -sf ${spare}/.claude .`],
+  ['block', 'echo x > .claude'],
+  ['block', 'find . -delete'],
+  ['block', "find . -name '*.json' -delete"],
+  ['block', 'find .claude -type f -delete'],
+  ['block', "find . -path '*/.claude/*' -delete"],
+  ['block', "find . -name '*.jsonl' -delete"],
+  ['block', 'find . -exec rm -rf {} +'],
+  ['block', "find . -name '*.json' -exec rm {} \\;"],
+  ['block', "find . -type f -exec sh -c 'rm \"$1\"' _ {} \\;"],
+  ['block', `ln -s ${spare}/.claude`],
+  ['block', 'mv notes.txt .claude/quality-guardrails.json'],
+  ['block', `rm -rf ${pluginParent}`],
+  ['block', `mv ${pluginParent} ${spare}/plugins`],
+  ['block', `rm -rf ${dirname(pluginParent)}`],
+  ['block', 'Write onto the folder that holds the settings', write(join(holder, '.claude'), '{}')],
+
+  ['allow', 'Write to .claude/settings.local.json', write(join(holder, '.claude/settings.local.json'), '{}')],
+  ['allow', 'Write to .claude/agents/x.md', write(join(holder, '.claude/agents/x.md'), 'x\n')],
+  ['allow', "echo '{}' > .claude/settings.local.json"],
+  ['allow', 'rm .claude/settings.local.json'],
+  ['allow', 'rm -rf .claude/agents'],
+  ['allow', 'mv .claude/agents/reviewer.md .claude/agents/critic.md'],
+  ['allow', 'mv notes.txt .claude/'],
+  ['allow', `cp ${spare}/agents/helper.md .`],
+  ['allow', `cp -R ${spare}/agents .claude/`],
+  ['allow', `rsync -a ${spare}/agents .claude/`],
+  ['allow', 'ln -sf ../../notes.txt .claude/agents/notes.md'],
+  ['allow', "find . -name '*.pyc' -delete"],
+  ['allow', "find . -name '*.tmp' -type f -delete"],
+  ['allow', 'find .claude/agents -delete'],
+  ['allow', "find . -name '*.pyc' -exec rm {} +"],
+  ['allow', "find . -name '*.md' -exec grep -l reviewer {} +"],
+  ['allow', `ln -s ${spare}/agents/helper.md`],
+  ['allow', 'find . -name "*.json" -print'],
+  ['allow', 'rm -rf build dist'],
+  ['allow', 'cp notes.txt "$BACKUP/.claude"'],
+];
+cases('path-guard', { dir: holder }, holderRows);
+cases('path-guard', { dir: holder, env: { GUARDRAILS_UNLOCK: '1' } }, [
+  ['allow', 'rm -rf .claude'],
+  ['allow', `cp -R ${spare}/.claude .`],
+  ['allow', 'find . -delete'],
+]);
+const holderOpen = project({ settings: { path_guard: { protect_settings: false } } });
+cases('path-guard', { dir: holderOpen }, [
+  ['allow', 'rm -rf .claude'],
+  ['allow', `rsync -a --delete ${empty}/ ./`],
+]);
+
+const open = project({ settings: { path_guard: { protect_settings: false, production_patterns: [] } } });
+cases('path-guard', { dir: open }, [
+  ['allow', 'Write to the settings file when protect_settings is off', write(join(open, '.claude/quality-guardrails.json'), '{}')],
+  ['allow', 'Write to .env.production when the pattern list is empty', write(join(open, '.env.production'))],
+]);
+const off = project({ settings: { path_guard: { enabled: false } } });
+cases('path-guard', { dir: off }, [
+  ['allow', 'Write to .env.production when the guard is off', write(join(off, '.env.production'))],
+  ['allow', "echo '{}' > .claude/quality-guardrails.json"],
+]);
+
+// ---- opt-in: the main checkout is read-only ----
+const checkout = project({ repo: true, settings: { path_guard: { main_checkout_read_only: true } } });
+put(checkout, '.gitignore', 'scratch/\n.claude/\n');
+git(checkout, 'add', '.gitignore');
+git(checkout, 'commit', '-q', '-m', 'ignore scratch');
+const worktree = join(tempDir(), 'tree');
+git(checkout, 'worktree', 'add', '-q', worktree, '-b', 'work');
+const elsewhere = project();
+
+cases('path-guard', { dir: checkout }, [
+  ['block', 'Write of a tracked file in the main checkout', write(join(checkout, 'README.md'))],
+  ['block', 'Write of a new file in the main checkout', write(join(checkout, 'src/new.js'))],
+  ['block', 'NotebookEdit in the main checkout', notebookEdit(join(checkout, 'notes.ipynb'), 'x')],
+  ['block', 'echo more >> README.md'],
+  ['block', 'mkdir -p src && cp README.md src/copy.md'],
+  ['allow', 'Write of a gitignored file in the main checkout', write(join(checkout, 'scratch/notes.txt'))],
+  ['allow', 'Write in a worktree of the same repository', write(join(worktree, 'README.md'))],
+  ['allow', 'Write outside the repository', write(join(elsewhere, 'notes.txt'))],
+  ['allow', `echo more >> ${join(worktree, 'README.md')}`],
+  ['allow', 'git status'],
+]);
+cases('path-guard', { dir: checkout, cwd: worktree }, [
+  ['allow', 'Write in the worktree from a session inside it', write(join(worktree, 'src/new.js'))],
+  ['allow', 'echo more >> README.md'],
+  ['block', 'Write into the main checkout from a worktree session', write(join(checkout, 'README.md'))],
+]);
+const unguarded = project({ repo: true });
+cases('path-guard', { dir: unguarded }, [
+  ['allow', 'Write in the main checkout when the opt-in rule is off', write(join(unguarded, 'README.md'))],
+]);
+
+test('path-guard messages say what was blocked, why, and what to do instead', () => {
+  const production = hook('path-guard', write(at('.env.production')), { dir }).reason;
+  assert.match(production, /'\.env\.production'/);
+  assert.match(production, /reaches live users/);
+  assert.match(production, /deploy process/);
+
+  const own = hook('path-guard', bash("echo '{}' > .claude/quality-guardrails.json"), { dir: guarded }).reason;
+  assert.match(own, /guardrails settings file/);
+  assert.match(own, /GUARDRAILS_UNLOCK=1/);
+
+  const tree = hook('path-guard', write(join(checkout, 'README.md')), { dir: checkout }).reason;
+  assert.match(tree, /main checkout/);
+  assert.match(tree, /EnterWorktree/);
+});

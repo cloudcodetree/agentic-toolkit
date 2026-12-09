@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// One worktree per Claude session: set it up, land it, remove it, sweep the landed ones.
+// Usage and exit codes: lib/gate-worktree.mjs.
+import('./lib/gate-worktree.mjs').then((m) => m.cli(process.argv.slice(2)));

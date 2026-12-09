@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// The push gate's recent outcomes, and --flush to push now.
+// Usage and exit codes: lib/gate-status.mjs.
+import('./lib/gate-status.mjs').then((m) => m.cli(process.argv.slice(2)));

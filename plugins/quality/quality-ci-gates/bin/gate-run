@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Runs many checks at once and names the ones that failed.
+// Usage and exit codes: lib/gate-run.mjs.
+import('./lib/gate-run.mjs').then((m) => m.cli(process.argv.slice(2)));

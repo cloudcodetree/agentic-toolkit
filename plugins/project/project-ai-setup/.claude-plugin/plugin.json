@@ -1,0 +1,6 @@
+{
+  "name": "project-ai-setup",
+  "version": "0.1.0",
+  "description": "Set up Claude Code in a new or existing project the right way: a short CLAUDE.md, a safe permission policy and the right plugins, and move a hand-made .claude folder over to plugins.",
+  "author": { "name": "Chris Harper" }
+}

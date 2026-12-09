@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-package: desktop packages. `fill` writes a packaging template with an environment's name,
+// id, link scheme and version; `linux` checks a package folder before it is archived; `mac` checks
+// an app bundle before signing, notarizing or a Mac App Store upload.
+// Run `xplat-package` with no arguments for usage.
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'package.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

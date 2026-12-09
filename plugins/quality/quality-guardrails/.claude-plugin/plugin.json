@@ -1,0 +1,8 @@
+{
+  "name": "quality-guardrails",
+  "version": "0.1.0",
+  "description": "Safety hooks for Claude Code: block secrets in files, force-pushes, skipped checks, production config edits and runaway token spend, and show the session state at start.",
+  "author": {
+    "name": "Chris Harper"
+  }
+}

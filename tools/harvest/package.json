@@ -1,0 +1,14 @@
+{
+  "name": "@agentic-toolkit/harvest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Scan project folders for Claude Code pieces and build plugins from them.",
+  "type": "module",
+  "bin": {
+    "harvest": "bin/harvest.mjs",
+    "harvest-validate": "bin/validate.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

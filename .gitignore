@@ -1,0 +1,15 @@
+node_modules/
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+
+# Machine-local
+tools/harvest/.data/
+.remember/
+.claude/settings.local.json
+.claude/quality-guardrails-state/
+CLAUDE.local.md

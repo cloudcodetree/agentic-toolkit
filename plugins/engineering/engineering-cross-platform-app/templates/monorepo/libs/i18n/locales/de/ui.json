@@ -1,0 +1,9 @@
+{
+  "Click New note to write your first note.": "Klicke auf Neue Notiz, um deine erste Notiz zu schreiben.",
+  "No notes yet": "Noch keine Notizen",
+  "Tap the plus button to write your first note.": "Tippe auf das Plus, um deine erste Notiz zu schreiben.",
+  "{{count}} notes": {
+    "one": "{{count}} Notiz",
+    "other": "{{count}} Notizen"
+  }
+}

@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fake, git, put, repo, run, tempDir, TEMPLATES } from './helpers.mjs';
+
+/** The jobs of a workflow template, by name, each as its own block of text. */
+function jobsOf(file) {
+  const text = readFileSync(path.join(TEMPLATES, 'dot-github/workflows', file), 'utf8');
+  const body = text.slice(text.indexOf('\njobs:\n') + 7);
+  const jobs = {};
+  for (const block of body.split(/\n(?= {2}[\w-]+:\n)/)) {
+    const name = /^ {2}([\w-]+):/.exec(block)?.[1];
+    if (name) jobs[name] = block;
+  }
+  return jobs;
+}
+
+test('ci workflow: the scans and checks jobs run for every pull request, whatever its branch is called', () => {
+  // A skipped required check counts as passed, so a skip by branch name lets
+  // `git push --no-verify origin worktree-x` reach a green pull request unscanned.
+  const jobs = jobsOf('ci-gates.yml');
+  for (const name of ['scans', 'checks']) {
+    assert.ok(jobs[name], `the ${name} job exists`);
+    assert.ok(!/^ {4}if:/m.test(jobs[name]), `the ${name} job has no condition that can skip it`);
+    assert.ok(!/head_ref|worktree-/.test(jobs[name]), `the ${name} job never looks at the branch name`);
+  }
+});
+
+const scan = (dir, ...args) => run('gate-scan', args, { cwd: dir });
+
+test('secrets: a staged credential is refused, by file and line, never echoed', () => {
+  const dir = repo();
+  put(dir, 'config.txt', `key = "${fake.aws()}"\n`);
+  git(dir, 'add', 'config.txt');
+  const r = scan(dir, '--staged');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /config\.txt:1: an added line looks like a credential \(AWS access key\)/);
+  assert.ok(!r.out.includes(fake.aws()), 'the scan never prints what it found');
+});
+
+test('secrets: prose naming a prefix and a value read from elsewhere pass', () => {
+  const dir = repo();
+  put(dir, 'doc.md', 'Keys start with the sk_live_ prefix.\nSMTP_PASSWORD = process.env.SMTP_PASSWORD\n');
+  git(dir, 'add', 'doc.md');
+  assert.equal(scan(dir, '--staged').code, 0);
+});
+
+test('secrets: every commit of a range is read, so a key added then removed still blocks', () => {
+  const dir = repo();
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'a.txt', `${fake.github()}\n`);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'add');
+  put(dir, 'a.txt', 'clean\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'remove');
+  const r = scan(dir, `${base}..HEAD`);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /GitHub token/);
+});
+
+test('secrets: a binary attribute, a non-UTF-8 byte and a rename cannot hide a key', () => {
+  const dir = repo({ files: { 'README.md': 'x\n', 'old/name.txt': 'plain\n' } });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, '.gitattributes', '*.txt binary\n');
+  writeFileSync(path.join(dir, 'pic.txt'), Buffer.concat([Buffer.from([0xff, 0xfe, 0x00]), Buffer.from(`\n${fake.stripe()}\n`)]));
+  git(dir, 'mv', 'old/name.txt', 'renamed.txt');
+  put(dir, 'renamed.txt', `plain\n${fake.privateKey()}\n`);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'hide');
+  const r = scan(dir, `${base}..HEAD`, '--only', 'secrets');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /pic\.txt:2: .*Stripe live key/);
+  assert.match(r.out, /renamed\.txt:2: .*private key block/);
+});
+
+test('secrets: allow_paths and a scoped allow entry let a fixture through, nothing else', () => {
+  const dir = repo({ config: { secrets: { allow_paths: ['fixtures/*'], allow: [{ shape: 'AWS access key', paths: ['app.json'], line: '"public"' }] } } });
+  put(dir, 'fixtures/keys.txt', `${fake.aws()}\n`);
+  put(dir, 'app.json', `{"public": "${fake.aws()}"}\n`);
+  git(dir, 'add', '-A');
+  assert.equal(scan(dir, '--staged').code, 0);
+  put(dir, 'other.json', `{"public": "${fake.aws()}"}\n`);
+  git(dir, 'add', '-A');
+  assert.equal(scan(dir, '--staged').code, 1);
+});
+
+test('secrets: a project pattern grep cannot read stops the scan with exit 2', () => {
+  const dir = repo({ config: { secrets: { extra_patterns: ['broken|(unclosed'] } } });
+  put(dir, 'a.txt', 'x\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'secrets');
+  assert.equal(r.code, 2);
+  assert.match(r.out, /cannot be read/);
+});
+
+test('secrets: a range git cannot read is exit 2, never clean', () => {
+  const dir = repo();
+  assert.equal(scan(dir, 'nosuchref..HEAD', '--only', 'secrets').code, 2);
+});
+
+test('content: a forbidden path is refused, its deletion is not', () => {
+  const dir = repo();
+  put(dir, 'CLAUDE.local.md', 'mine\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /CLAUDE\.local\.md: this path may not be committed/);
+  git(dir, 'commit', '-q', '--no-verify', '-m', 'oops');
+  git(dir, 'rm', '-q', 'CLAUDE.local.md');
+  assert.equal(scan(dir, '--staged', '--only', 'content').code, 0);
+});
+
+test('content: a rule reads only its paths, and its allow text is removed first', () => {
+  const dir = repo({ config: { content: { rules: [{ name: 'internal host', pattern: 'intranet\\.local', paths: ['src/*'], allow: ['docs\\.intranet\\.local'] }] } } });
+  put(dir, 'src/a.ts', 'fetch("https://intranet.local/x")\n');
+  put(dir, 'src/b.ts', 'link("https://docs.intranet.local/")\n');
+  put(dir, 'notes.md', 'intranet.local is ours\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /src\/a\.ts:1: internal host/);
+  assert.ok(!/b\.ts|notes\.md/.test(r.out), r.out);
+});
+
+test('content: the private-facts preset and an untracked denylist beside the main checkout', () => {
+  const dir = repo({ config: { content: { presets: ['private-facts'], denylist_file: '../denylist.txt' } } });
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), '# names\nproject codename|bluebird\n');
+  put(dir, 'a.txt', `path ${['', 'home', 'someone', 'x'].join('/')}\nmail someone@company.io\nsee git@host.example:org/x\nbluebird ships\n`);
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: home path/);
+  assert.match(r.out, /a\.txt:2: email address/);
+  assert.match(r.out, /a\.txt:4: project codename/);
+  assert.ok(!/a\.txt:3/.test(r.out), 'the git remote form is allowed');
+});
+
+test('content: a change to the gate settings is announced', () => {
+  const dir = repo();
+  put(dir, '.claude/quality-ci-gates.json', '{}\n');
+  git(dir, 'add', '-A');
+  assert.match(scan(dir, '--staged', '--only', 'content').out, /edits the gate's own settings/);
+});
+
+test('headers: a new covered file without the header is named, in staged, range and tree modes', () => {
+  const dir = repo({ config: { headers: { text: 'SPDX-License-Identifier: MIT' } } });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'good.ts', '#!/usr/bin/env node\n// SPDX-License-Identifier: MIT\nexport {}\n');
+  put(dir, 'bad.py', 'print(1)\n');
+  put(dir, 'notes.md', 'prose\n');
+  git(dir, 'add', '-A');
+  const staged = scan(dir, '--staged', '--only', 'headers');
+  assert.equal(staged.code, 1);
+  assert.match(staged.out, /bad\.py: no licence header/);
+  assert.ok(!/good\.ts|notes\.md/.test(staged.out));
+  git(dir, 'commit', '-q', '-m', 'add');
+  assert.equal(scan(dir, `${base}..HEAD`, '--only', 'headers').code, 1);
+  assert.equal(scan(dir, '--tree', '--only', 'headers').code, 1);
+});
+
+test('messages: a path that asks for a trailer, and files that change together', () => {
+  const config = { message: { require_trailer: [{ trailer: 'Security-review', paths: ['auth/*'] }], together: [{ group: 'client', paths: ['web/api.ts', 'app/api.ts'] }] } };
+  const dir = repo({ config, files: { 'web/api.ts': '1\n', 'app/api.ts': '1\n', 'auth/a.ts': '1\n' } });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'auth/a.ts', '2\n');
+  git(dir, 'commit', '-q', '-am', 'auth change');
+  put(dir, 'web/api.ts', '2\n');
+  git(dir, 'commit', '-q', '-am', 'one side');
+  put(dir, 'app/api.ts', '2\n');
+  git(dir, 'commit', '-q', '-am', 'other side\n\nTogether-exempt: client: the app catches up next');
+  put(dir, 'auth/a.ts', '3\n');
+  git(dir, 'commit', '-q', '-am', 'auth again\n\nSecurity-review: token expiry checked');
+  const r = scan(dir, `${base}..HEAD`, '--only', 'messages');
+  assert.equal(r.code, 1);
+  assert.equal(r.out.split('\n').filter((l) => /^\[gate-scan\] [0-9a-f]{12} /.test(l)).length, 2, r.out);
+  assert.match(r.out, /Security-review: </);
+  assert.match(r.out, /changes web\/api\.ts of 'client' but not app\/api\.ts/);
+});
+
+test('content: an allowed email form cannot hide a real address that contains it', () => {
+  const dir = repo({ config: { content: { presets: ['private-facts'] } } });
+  put(dir, 'a.txt', [
+    'bob.noreply@company.io', 'secret@example.company.io', 'xgit@host.example:org',
+    'noreply@github.com', 'see tester@example.com.', 'git@host.example:org/x', '',
+  ].join('\n'));
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  for (const n of [1, 2, 3]) assert.match(r.out, new RegExp(`a\\.txt:${n}: email address`));
+  for (const n of [4, 5, 6]) assert.ok(!new RegExp(`a\\.txt:${n}:`).test(r.out), `line ${n} is an allowed form: ${r.out}`);
+});
+
+test('content: a denylist entry matches whatever the case', () => {
+  const dir = repo({ config: { content: { denylist_file: '../denylist.txt' } } });
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  put(dir, 'a.txt', 'BlueBird ships\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: project codename/);
+});
+
+test('messages: a commit message is read for private facts and denylist entries, never echoed', () => {
+  const dir = repo({ config: { content: { presets: ['private-facts'], denylist_file: '../denylist.txt' } } });
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'a.txt', '1\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'ship the Bluebird import');
+  put(dir, 'a.txt', '2\n');
+  git(dir, 'commit', '-q', '-am', 'clean message\n\nCo-Authored-By: Claude <noreply@anthropic.com>');
+  put(dir, 'a.txt', '3\n');
+  git(dir, 'commit', '-q', '-am', 'write to someone@company.io');
+  const r = scan(dir, `${base}..HEAD`, '--only', 'messages');
+  assert.equal(r.code, 1);
+  assert.equal(r.out.split('\n').filter((l) => /^\[gate-scan\] [0-9a-f]{12} message: /.test(l)).length, 2, r.out);
+  assert.match(r.out, /message: project codename/);
+  assert.match(r.out, /message: email address/);
+  assert.ok(!/bluebird|company\.io/i.test(r.out), 'the scan never prints what it found');
+});
+
+test('messages: a group naming a file that is gone stops with exit 2', () => {
+  const dir = repo({ config: { message: { together: [{ group: 'g', paths: ['a.ts', 'gone.ts'] }] } }, files: { 'a.ts': '1\n' } });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'a.ts', '2\n');
+  git(dir, 'commit', '-q', '-am', 'x');
+  assert.equal(scan(dir, `${base}..HEAD`, '--only', 'messages').code, 2);
+});
+
+test('scan: CI reads another checkout and another settings file', () => {
+  const dir = repo();
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'x.txt', 'internal-codename\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'x');
+  const rules = path.join(tempDir(), 'rules.json');
+  writeFileSync(rules, JSON.stringify({ content: { rules: [{ name: 'codename', pattern: 'internal-codename' }] } }));
+  const r = run('gate-scan', [`${base}...HEAD`, '--repo', dir, '--config', rules], { cwd: tempDir() });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /x\.txt:1: codename/);
+});

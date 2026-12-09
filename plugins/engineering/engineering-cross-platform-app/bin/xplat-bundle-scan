@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+// xplat-bundle-scan: a built export (web, desktop pages, unzipped app) holds nothing it must not:
+// another environment's hosts or link scheme, a script from the network, the builder's home
+// folder, a secret-shaped value, or a pattern the project forbids.
+// Usage: xplat-bundle-scan <export folder> [--env <name>] [--forbid <regex>]... [--home <path>]
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+import(pathToFileURL(join(__dirname, 'lib', 'bundle-scan.mjs')).href).then((lib) => lib.main(process.argv.slice(2)));

@@ -1,0 +1,23 @@
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.*
+!.env.example
+
+# Generated native projects: made again from the app config, never edited by hand.
+apps/mobile/android/
+apps/mobile/ios/
+
+# Release outputs and signing material stay out of the repository.
+*.apk
+*.aab
+*.ipa
+*.pkg
+*.keystore
+*.jks
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
