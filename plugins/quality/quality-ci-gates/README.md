@@ -55,7 +55,7 @@ Every gate that cannot run blocks: a missing script, an unreadable rule, a range
 | `secrets.allow` | `[]` | `{"shape", "paths", "line"}`: one shape allowed in some files, on lines matching `line`. |
 | `content.forbidden_paths` | `CLAUDE.local.md`, `.claude/settings.local.json` | Paths a change may not add or change. |
 | `content.rules` | `[]` | `{"name", "pattern", "paths", "skip_paths", "allow"}`: an added line matching `pattern` blocks. |
-| `content.presets` | `[]` | `"private-facts"`: home folder paths and email addresses. Commit messages are read for them too. |
+| `content.presets` | `[]` | `"private-facts"`: home folder paths and email addresses. Commit messages are read for them too. A `noreply@` address, an `example.com`, `.org` or `.net` address, a `git@host:` remote and `support@github.com`, which Dependabot signs with, pass. |
 | `content.skip_paths` | `[]` | Paths the line rules never read. |
 | `content.denylist_file` | `""` | An untracked `label\|regex` file, matched whatever the case, on added lines and on commit messages; a relative path is read from the main checkout's parent folder, so worktrees share it. |
 | `message.strip_ai_attribution` | `false` | Remove AI co-author trailers and "generated with" lines from commit messages. |

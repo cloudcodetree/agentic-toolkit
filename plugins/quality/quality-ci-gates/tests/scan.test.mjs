@@ -180,13 +180,15 @@ test('content: an allowed email form cannot hide a real address that contains it
   const dir = repo({ config: { content: { presets: ['private-facts'] } } });
   put(dir, 'a.txt', [
     'bob.noreply@company.io', 'secret@example.company.io', 'xgit@host.example:org',
-    'noreply@github.com', 'see tester@example.com.', 'git@host.example:org/x', '',
+    'mysupport@github.com', 'support@github.company.io',
+    'noreply@github.com', 'see tester@example.com.', 'git@host.example:org/x',
+    'Signed-off-by: dependabot[bot] <support@github.com>', '',
   ].join('\n'));
   git(dir, 'add', '-A');
   const r = scan(dir, '--staged', '--only', 'content');
   assert.equal(r.code, 1);
-  for (const n of [1, 2, 3]) assert.match(r.out, new RegExp(`a\\.txt:${n}: email address`));
-  for (const n of [4, 5, 6]) assert.ok(!new RegExp(`a\\.txt:${n}:`).test(r.out), `line ${n} is an allowed form: ${r.out}`);
+  for (const n of [1, 2, 3, 4, 5]) assert.match(r.out, new RegExp(`a\\.txt:${n}: email address`));
+  for (const n of [6, 7, 8, 9]) assert.ok(!new RegExp(`a\\.txt:${n}:`).test(r.out), `line ${n} is an allowed form: ${r.out}`);
 });
 
 test('content: a denylist entry matches whatever the case', () => {
