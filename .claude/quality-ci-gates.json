@@ -41,5 +41,5 @@
     "skip_docs_only": false
   },
   "autopush": { "enabled": false, "delay_minutes": 15 },
-  "worktree": { "session_start": false, "main_checkout_commits": "allow", "link": [] }
+  "worktree": { "session_start": true, "main_checkout_commits": "allow", "link": [] }
 }

@@ -104,6 +104,10 @@
     "quality-guardrails@agentic-toolkit": true,
     "engineering-feature-delivery@agentic-toolkit": true,
     "quality-code-review@agentic-toolkit": true,
-    "project-knowledge-base@agentic-toolkit": true
+    "project-knowledge-base@agentic-toolkit": true,
+    "quality-ci-gates@agentic-toolkit": true
+  },
+  "worktree": {
+    "symlinkDirectories": ["node_modules", "tools/harvest/.data"]
   }
 }

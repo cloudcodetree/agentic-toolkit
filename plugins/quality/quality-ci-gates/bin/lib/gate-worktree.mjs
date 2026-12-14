@@ -22,10 +22,16 @@
 //                  sends nothing and runs no hook, so the push hook is run on the branch directly.
 //   land --local   rebases onto the local main and fast-forwards it: no push, no pull request, no
 //                  gate run until main itself is pushed.
-//   remove         removes a worktree and deletes its branch when main holds it. Uncommitted changes
-//                  stop it unless --discard. A branch with commits main lacks is kept and named.
-//   sweep          removes session worktrees whose branch main already holds and that sat idle
-//                  `worktree.sweep_idle_hours`. Never the one you stand in. Always exits 0.
+//   remove         removes a worktree and deletes its branch when main, or the remote main as last
+//                  fetched, holds it. Uncommitted changes, and ignored files that may be work (not
+//                  a linked folder, a build to clear, or a copy of the main checkout's file), stop
+//                  it unless --discard. A branch with commits neither holds is kept and named.
+//   sweep          removes session worktrees, under `worktree.folder` on a `worktree.branch_prefix`
+//                  branch, whose branch main already holds and that sat `worktree.sweep_idle_hours`
+//                  with no checkout or commit. It goes through remove, so one holding ignored work
+//                  is kept and named. It does not fetch. Never the one you stand in. Then clears
+//                  records of deleted worktree folders and deletes landed session branches. Always
+//                  exits 0.
 //   session-start  the plugin's SessionStart hook: setup in a session worktree, sweep in the main
 //                  checkout, and one line when main changed the files in `worktree.watch_paths`
 //                  since this worktree branched. Silent unless `worktree.session_start` is true.
@@ -90,7 +96,13 @@ export function setup(root, config, { check = false, quiet = false } = {}) {
     symlinkSync(from, to);
     note(`${rel} -> main checkout`);
   };
-  for (const rel of sharedDirs(root, config)) linkDir(rel);
+  for (const rel of sharedDirs(root, config)) {
+    linkDir(rel);
+    // A pattern with a trailing slash, such as node_modules/, matches only a folder, never this link.
+    if (lstatOrNull(path.join(root, rel))?.isSymbolicLink() && !git(root, ['check-ignore', '-q', rel]).ok) {
+      say(`${rel} is linked but git does not ignore it, so it shows as untracked: add "${rel}" without a trailing slash to .gitignore`);
+    }
+  }
   const subs = submodules(root);
   for (const sm of subs) {
     linkDir(sm);
@@ -227,9 +239,14 @@ function land(root, config, { local }) {
     say(`the gate printed no pass line for this push (SKIP_REVIEW=1, or no hooks here): ${url ?? 'the pull request'} is open, not merged`);
     return 1;
   }
+  const tip = gitOut(root, ['rev-parse', 'HEAD']);
   const merged = gh(['pr', 'merge', number, '--merge']);
   if (merged.status !== 0) { process.stdout.write(merged.stderr); say(`GitHub would not merge ${url} (above): land again`); return 1; }
   say(`${count} commit(s) from ${branch} merged: ${url}`);
+  // Deleted only while it still points at what was merged: a commit pushed after the merge stays.
+  // The push gate passes a delete untouched, so this needs no --no-verify.
+  if (git(mainDir, ['push', '-q', `--force-with-lease=refs/heads/${branch}:${tip}`, R, '--delete', branch]).ok) say(`remote branch ${branch} deleted`);
+  else say(`remote branch ${branch} kept: it moved after the merge, or the delete failed`);
   git(mainDir, ['fetch', '-q', '--prune', R]);
   if (!git(mainDir, ['merge', '--ff-only', '-q', `${R}/${M}`]).ok) {
     say(`landed, but the main checkout's ${M} could not fast-forward to ${R}/${M}: clear what is in the way there and run git merge --ff-only ${R}/${M}`);
@@ -249,16 +266,53 @@ export function remove(target, config, { discard, quiet = false }) {
   if (!discard && dirty(root)) { note(`uncommitted changes in ${root}: commit them, or --discard`); return 1; }
   const branch = branchOf(root);
   const repo = info.mainCheckout;
+  const work = discard ? [] : ignoredWork(root, repo, config);
+  if (work.length) {
+    const named = work.slice(0, 3).join(', ') + (work.length > 3 ? ` and ${work.length - 3} more` : '');
+    note(`ignored files in ${root} would be lost: ${named}. Copy out what you need, then --discard`);
+    return 1;
+  }
   if (!git(repo, ['worktree', 'remove', '--force', root]).ok) { say(`git worktree remove failed for ${root}`); return 1; }
   git(repo, ['worktree', 'prune']);
   note(`${path.basename(root)} removed`);
   if (!branch || branch === config.main_branch) return 0;
-  if (git(repo, ['merge-base', '--is-ancestor', branch, config.main_branch]).ok && git(repo, ['branch', '-D', branch]).ok) {
-    note(`branch ${branch} deleted (on ${config.main_branch})`);
+  // Landed if main holds it, or the remote's main as last fetched: a pull request merged on the
+  // host reaches the local main only when someone pulls.
+  const holder = [config.main_branch, `refs/remotes/${config.remote}/${config.main_branch}`]
+    .find((ref) => git(repo, ['merge-base', '--is-ancestor', branch, ref]).ok);
+  if (holder && git(repo, ['branch', '-D', branch]).ok) {
+    note(`branch ${branch} deleted (on ${holder.replace('refs/remotes/', '')})`);
     return 0;
   }
   say(`branch ${branch} kept: it has commits ${config.main_branch} lacks (land them, or git branch -D ${branch})`);
   return 1;
+}
+
+const IGNORED_LIMIT = 20_000;
+
+/** Ignored entries in a worktree that removal would delete and that may be someone's work: the
+ *  dirty check never sees them. Not counted: a linked folder, a top-level clear_after_land build
+ *  folder, a file whose main-checkout twin is a regular file with the same bytes (setup copied it
+ *  in). A folder counts when any file in it does. Past IGNORED_LIMIT entries, or when a comparison
+ *  fails, the entry counts. */
+function ignoredWork(root, main, config) {
+  const disposable = matcher(config.worktree.clear_after_land);
+  let seen = 0;
+  const copied = (rel) => lstatSync(path.join(main, rel), { throwIfNoEntry: false })?.isFile()
+    && readFileSync(path.join(main, rel)).equals(readFileSync(path.join(root, rel)));
+  const holdsWork = (rel) => {
+    if (++seen > IGNORED_LIMIT) return true;
+    try {
+      const st = lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink()) return false;
+      if (st.isFile()) return !copied(rel);
+      if (!st.isDirectory()) return true;
+      return readdirSync(path.join(root, rel)).some((name) => holdsWork(path.join(rel, name)));
+    } catch { return true; }
+  };
+  const listed = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).out.split('\0');
+  return listed.filter((rel) => rel && !(/^[^/]+\/$/.test(rel) && disposable(rel.slice(0, -1))))
+    .map((rel) => rel.replace(/\/$/, '')).filter(holdsWork);
 }
 
 export function sweep(repo, config, here = process.cwd()) {
@@ -266,7 +320,7 @@ export function sweep(repo, config, here = process.cwd()) {
   const folder = path.join(info.mainCheckout, config.worktree.folder) + path.sep;
   const base = git(repo, ['rev-parse', '-q', '--verify', `refs/remotes/${config.remote}/${config.main_branch}`]).ok ? `${config.remote}/${config.main_branch}` : config.main_branch;
   const idle = config.worktree.sweep_idle_hours * 3600_000;
-  const gone = [];
+  const gone = []; const kept = [];
   let entry = {};
   const list = `${git(repo, ['worktree', 'list', '--porcelain']).out}\n`;
   for (const line of list.split('\n')) {
@@ -274,18 +328,50 @@ export function sweep(repo, config, here = process.cwd()) {
     else if (line.startsWith('branch ')) entry.branch = line.slice(7);
     else if (line === '' && entry.path) {
       const p = entry.path;
-      const ok = p.startsWith(folder) && entry.branch && !`${path.resolve(here)}${path.sep}`.startsWith(`${p}${path.sep}`)
+      const ok = p.startsWith(folder) && entry.branch?.startsWith(`refs/heads/${config.worktree.branch_prefix}`) && !`${path.resolve(here)}${path.sep}`.startsWith(`${p}${path.sep}`)
         && git(p, ['rev-list', '--count', `${base}..HEAD`]).out.trim() === '0';
       if (ok) {
         const reflog = path.join(git(p, ['rev-parse', '--path-format=absolute', '--git-dir']).out.trim(), 'logs', 'HEAD');
         const quiet = existsSync(reflog) && Date.now() - statSync(reflog).mtimeMs >= idle;
-        if (quiet && remove(p, config, { discard: false, quiet: true }) === 0 && !existsSync(p)) gone.push(path.basename(p));
+        if (quiet && ignoredWork(p, info.mainCheckout, config).length) kept.push(path.basename(p));
+        else if (quiet && remove(p, config, { discard: false, quiet: true }) === 0 && !existsSync(p)) gone.push(path.basename(p));
       }
       entry = {};
     }
   }
   if (gone.length) say(`swept ${gone.join(', ')}`);
+  if (kept.length) say(`kept ${kept.join(', ')}: landed and idle, but ignored files there would be lost (gate-worktree remove names them)`);
+  clearDeleted(repo, config, base, list);
   return 0;
+}
+
+// A worktree folder deleted without git (a temp folder cleared, rm -r) leaves a record that keeps
+// its branch checked out. Clear those records, then delete each session branch with no worktree
+// that the base already holds. Branches without the session prefix are never touched.
+function clearDeleted(repo, config, base, list) {
+  const orphaned = new Set();
+  let entry = {};
+  for (const line of list.split('\n')) {
+    if (line.startsWith('worktree ')) entry = {};
+    else if (line.startsWith('branch refs/heads/')) entry.branch = line.slice(18);
+    else if (line.startsWith('prunable') && entry.branch) orphaned.add(entry.branch);
+  }
+  const pruned = git(repo, ['worktree', 'prune', '-v']);
+  const cleared = `${pruned.out}${pruned.err}`.split('\n').filter((l) => l.startsWith('Removing ')).length;
+  if (cleared) say(`${cleared} worktree record(s) for deleted folders cleared`);
+  const live = new Set(git(repo, ['worktree', 'list', '--porcelain']).out.split('\n')
+    .filter((l) => l.startsWith('branch refs/heads/')).map((l) => l.slice(18)));
+  const prefix = config.worktree.branch_prefix;
+  const deleted = [];
+  for (const branch of git(repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']).out.split('\n')) {
+    if (!branch || !branch.startsWith(prefix) || branch === config.main_branch || live.has(branch)) continue;
+    if (git(repo, ['merge-base', '--is-ancestor', branch, base]).ok) {
+      if (git(repo, ['branch', '-D', branch]).ok) deleted.push(branch);
+    } else if (orphaned.has(branch)) {
+      say(`branch ${branch} kept: its folder is gone but it has commits ${base} lacks (land them, or git branch -D ${branch})`);
+    }
+  }
+  if (deleted.length) say(`landed branch(es) deleted: ${deleted.join(', ')}`);
 }
 
 function sessionStart(cwd) {

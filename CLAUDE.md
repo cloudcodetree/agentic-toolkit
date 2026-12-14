@@ -55,6 +55,7 @@ The project wiki is `docs/`. Its hub is `docs/HOME.md`: read its Status and Open
 - Every hook has tests in its plugin's `tests/` folder.
 - The harvest tool stays dependency-free.
 - Keep each Bash call to one purpose. Use Write and Edit for files, not shell heredocs.
+- Every change is made in its own worktree under `.claude/worktrees/` (`claude -w <name>` or EnterWorktree), never in the main checkout or a temp folder. Why: [Worktrees](docs/CLAUDE-CODE.md#worktrees).
 - Commits follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`), one logical change each.
 - Node only, no dependencies in `tools/` or in any plugin script. pnpm is the package manager.
 
