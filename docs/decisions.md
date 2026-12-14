@@ -2,7 +2,7 @@
 kind: decisions
 owner: maintainer
 status: current
-last_verified: 2026-12-09
+last_verified: 2026-12-14
 ---
 
 # Decision log
@@ -10,6 +10,13 @@ last_verified: 2026-12-09
 Back to the [hub](HOME.md).
 
 Newest first. One entry per decision: a direction chosen, a direction reversed, or a constraint found. An entry is never edited after the fact. A reversal is a new entry that names the one it replaces.
+
+## 2026-12-14: CodeRabbit reviews every pull request, on the public repo only
+
+- **Decision:** The CodeRabbit GitHub App is installed on `cloudcodetree/agentic-toolkit` alone. It reviews every pull request beside the repo's own push-gate review. Its findings are checked against the code before anything is changed.
+- **Why:** A second reviewer that does not share the author's view of the change. On its first pull request it raised 10 findings across four rounds that held up against the code, among them two ways the worktree cleanup could delete work. Reviews of public repositories are free.
+- **Instead of:** Installing it on every repository of the account, which would send private code to a third party and start paid per-review billing after the trial. No outside reviewer.
+- **Status:** active
 
 ## 2026-12-09: Every change gets its own worktree, swept when landed
 
