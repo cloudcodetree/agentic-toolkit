@@ -4,7 +4,8 @@
 #
 # The private-terms check reads the list from the HARVEST_PRIVATE_TERMS repository secret, one term
 # per line. GitHub gives no secret to a pull request from a fork, so there the check says it was
-# skipped, and the maintainer reads the change before merging.
+# skipped, and the maintainer reads the change before merging. A Dependabot pull request gets only
+# Dependabot secrets, so the same list must also be a Dependabot secret of that name.
 #
 #   scans     the content scans on every commit of a pull request, each commit on its own; nightly,
 #             on what reached the default branch in the last 25 hours. A pull request is judged by
