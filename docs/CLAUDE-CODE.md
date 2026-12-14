@@ -38,7 +38,7 @@ Land it as now: push the branch, open a pull request, merge with a merge commit.
 
 At each session start in the main checkout, the sweep:
 
-- removes a worktree whose branch main holds and that sat idle 12 hours, with no checkout, commit or edit to an ignored file such as `.env` in that time;
+- removes a worktree whose branch main holds and that sat 12 hours with no checkout or commit. One holding an ignored file that may be work, such as an edited `.env`, is kept and named;
 - clears the record of a worktree whose folder was deleted without git;
 - deletes each `worktree-` branch with no worktree that main already holds.
 

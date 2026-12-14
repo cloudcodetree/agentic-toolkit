@@ -23,11 +23,13 @@
 //   land --local   rebases onto the local main and fast-forwards it: no push, no pull request, no
 //                  gate run until main itself is pushed.
 //   remove         removes a worktree and deletes its branch when main, or the remote main as last
-//                  fetched, holds it. Uncommitted changes stop it unless --discard. A branch with
+//                  fetched, holds it. Uncommitted changes, and ignored files that may be work (not a
+//                  linked folder, a build to clear, or a copy of the main checkout's file), stop it
+//                  unless --discard. A branch with
 //                  commits neither holds is kept and named.
 //   sweep          removes session worktrees whose branch main already holds and that sat idle
-//                  `worktree.sweep_idle_hours`: no checkout, commit or edit to an ignored file in that
-//                  time. It does not fetch. Never the one you stand in. Then clears records of
+//                  `worktree.sweep_idle_hours` since the last checkout or commit, through remove, so
+//                  one holding ignored work is kept and named. It does not fetch. Never the one you stand in. Then clears records of
 //                  deleted worktree folders and deletes landed session branches. Always exits 0.
 //   session-start  the plugin's SessionStart hook: setup in a session worktree, sweep in the main
 //                  checkout, and one line when main changed the files in `worktree.watch_paths`
@@ -263,6 +265,12 @@ export function remove(target, config, { discard, quiet = false }) {
   if (!discard && dirty(root)) { note(`uncommitted changes in ${root}: commit them, or --discard`); return 1; }
   const branch = branchOf(root);
   const repo = info.mainCheckout;
+  const work = discard ? [] : ignoredWork(root, repo, config);
+  if (work.length) {
+    const named = work.slice(0, 3).join(', ') + (work.length > 3 ? ` and ${work.length - 3} more` : '');
+    note(`ignored files in ${root} would be lost: ${named}. Copy out what you need, then --discard`);
+    return 1;
+  }
   if (!git(repo, ['worktree', 'remove', '--force', root]).ok) { say(`git worktree remove failed for ${root}`); return 1; }
   git(repo, ['worktree', 'prune']);
   note(`${path.basename(root)} removed`);
@@ -279,29 +287,19 @@ export function remove(target, config, { discard, quiet = false }) {
   return 1;
 }
 
-const IGNORED_LIMIT = 20_000;
-
-/** When an ignored file in a worktree last changed. The dirty check never sees ignored files, and
- *  removal deletes them, so a recent edit to one (a local .env) counts as activity. Linked folders
- *  and clear_after_land builds are skipped. Past IGNORED_LIMIT entries it answers "now". */
-function newestIgnored(root, config) {
+/** Ignored entries in a worktree that removal would delete and that may be someone's work: the
+ *  dirty check never sees them. Not counted: a linked folder, a top-level clear_after_land build
+ *  folder, a file identical to the main checkout's copy (setup copied it in). */
+function ignoredWork(root, main, config) {
   const disposable = matcher(config.worktree.clear_after_land);
-  let newest = 0; let seen = 0;
-  const visit = (at) => {
-    if (++seen > IGNORED_LIMIT) return false;
-    const st = lstatSync(at, { throwIfNoEntry: false });
-    if (!st || st.isSymbolicLink()) return true;
-    newest = Math.max(newest, st.mtimeMs);
-    if (st.isDirectory()) for (const name of readdirSync(at)) if (!visit(path.join(at, name))) return false;
-    return true;
-  };
   const listed = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).out.split('\0');
-  for (const rel of listed) {
-    // Exempt only what clearBuilds would clear: a top-level folder. A file named like one counts.
-    if (!rel || (/^[^/]+\/$/.test(rel) && disposable(rel.slice(0, -1)))) continue;
-    if (!visit(path.join(root, rel))) return Date.now();
-  }
-  return newest;
+  return listed.map((rel) => rel.replace(/\/$/, '')).filter((rel) => {
+    const st = rel && lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink()) return false;
+    if (st.isDirectory()) return !(!rel.includes('/') && disposable(rel));
+    const twin = path.join(main, rel);
+    return !(existsSync(twin) && readFileSync(twin).equals(readFileSync(path.join(root, rel))));
+  });
 }
 
 export function sweep(repo, config, here = process.cwd()) {
@@ -309,7 +307,7 @@ export function sweep(repo, config, here = process.cwd()) {
   const folder = path.join(info.mainCheckout, config.worktree.folder) + path.sep;
   const base = git(repo, ['rev-parse', '-q', '--verify', `refs/remotes/${config.remote}/${config.main_branch}`]).ok ? `${config.remote}/${config.main_branch}` : config.main_branch;
   const idle = config.worktree.sweep_idle_hours * 3600_000;
-  const gone = [];
+  const gone = []; const kept = [];
   let entry = {};
   const list = `${git(repo, ['worktree', 'list', '--porcelain']).out}\n`;
   for (const line of list.split('\n')) {
@@ -321,13 +319,15 @@ export function sweep(repo, config, here = process.cwd()) {
         && git(p, ['rev-list', '--count', `${base}..HEAD`]).out.trim() === '0';
       if (ok) {
         const reflog = path.join(git(p, ['rev-parse', '--path-format=absolute', '--git-dir']).out.trim(), 'logs', 'HEAD');
-        const quiet = existsSync(reflog) && Date.now() - Math.max(statSync(reflog).mtimeMs, newestIgnored(p, config)) >= idle;
-        if (quiet && remove(p, config, { discard: false, quiet: true }) === 0 && !existsSync(p)) gone.push(path.basename(p));
+        const quiet = existsSync(reflog) && Date.now() - statSync(reflog).mtimeMs >= idle;
+        if (quiet && ignoredWork(p, info.mainCheckout, config).length) kept.push(path.basename(p));
+        else if (quiet && remove(p, config, { discard: false, quiet: true }) === 0 && !existsSync(p)) gone.push(path.basename(p));
       }
       entry = {};
     }
   }
   if (gone.length) say(`swept ${gone.join(', ')}`);
+  if (kept.length) say(`kept ${kept.join(', ')}: landed and idle, but ignored files there would be lost (gate-worktree remove names them)`);
   clearDeleted(repo, config, base, list);
   return 0;
 }

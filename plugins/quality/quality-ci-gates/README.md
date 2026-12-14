@@ -88,7 +88,7 @@ Every gate that cannot run blocks: a missing script, an unreadable rule, a range
 | `worktree.main_checkout_commits` | `"allow"` | `"refuse-sessions"`: a Claude session (`CLAUDECODE=1`) may not commit in the main checkout. |
 | `worktree.link` | `[]` | Folders to share besides `.claude/settings.json` `worktree.symlinkDirectories`. |
 | `worktree.branch_prefix`, `worktree.folder` | `worktree-`, `.claude/worktrees` | How session worktrees are named and where they live. |
-| `worktree.sweep_idle_hours` | `12` | Idle time before `sweep` removes a landed worktree: no checkout, commit or edit to an ignored file in that time. |
+| `worktree.sweep_idle_hours` | `12` | Hours with no checkout or commit before `sweep` removes a landed worktree. One holding ignored work is kept. |
 | `worktree.clear_after_land` | `[]` | Ignored folders (`build-*`) cleared from a worktree after it lands. |
 | `worktree.watch_paths` | `CLAUDE.md`, `.claude/*`, `.githooks/*` | Changes on main the session hook announces. |
 | `dep_merge.ecosystems`, `dep_merge.groups` | `npm_and_yarn`, `npm-minor-and-patch` | What may merge itself. |

@@ -224,24 +224,42 @@ test('sweep: only idle worktrees whose branch main already holds', () => {
   assert.ok(existsSync(fresh) && existsSync(busy));
 });
 
-test('sweep: a recent edit to an ignored file keeps an idle worktree; builds to clear do not', () => {
+test('remove: ignored files that may be work stop it; copies, links and build folders do not', () => {
+  const dir = project({ worktree: { clear_after_land: ['build-*'] } });
+  const w = wt(dir, 'env');
+  put(w, 'local.settings', 'edited here\n');
+  put(w, 'build-out/app.js', 'x\n');
+  symlinkSync(path.join(dir, 'node_modules'), path.join(w, 'node_modules'));
+  const r = gw(dir, ['remove', w]);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /would be lost: local\.settings\. Copy out what you need, then --discard/);
+  assert.ok(existsSync(w));
+  put(w, 'local.settings', 'mine\n');
+  assert.equal(gw(dir, ['remove', w]).code, 0, 'a file identical to the main checkout\'s copy is not work');
+  assert.ok(existsSync(path.join(dir, 'node_modules/pkg/index.js')), 'the linked folder\'s target stays');
+  const w2 = wt(dir, 'env2');
+  put(w2, 'local.settings', 'edited here\n');
+  assert.equal(gw(dir, ['remove', '--discard', w2]).code, 0);
+  assert.ok(!existsSync(w2));
+});
+
+test('sweep: an idle landed worktree holding ignored work is kept and named', () => {
   const dir = project({ worktree: { clear_after_land: ['build-*'] } });
   const edited = wt(dir, 'edited');
-  const stale = wt(dir, 'stale');
+  const copied = wt(dir, 'copied');
   const built = wt(dir, 'built');
   const notes = wt(dir, 'notes');
-  put(edited, 'local.settings', 'changed today\n');
-  put(stale, 'local.settings', 'old\n');
+  put(edited, 'local.settings', 'edited here\n');
+  put(copied, 'local.settings', 'mine\n');
   put(built, 'build-out/app.js', 'x\n');
   put(notes, 'build-notes.txt', 'a file named like a build folder\n');
   const old = new Date(Date.now() - 48 * 3600_000);
-  utimesSync(path.join(stale, 'local.settings'), old, old);
-  for (const w of [edited, stale, built, notes]) utimesSync(path.join(git(w, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
+  for (const w of [edited, copied, built, notes]) utimesSync(path.join(git(w, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
   const r = gw(dir, ['sweep']);
   assert.equal(r.code, 0, r.out);
-  assert.ok(existsSync(edited), 'the fresh .env-like file is kept with its worktree');
-  assert.ok(existsSync(notes), 'only a build folder is exempt, not a file that matches its pattern');
-  assert.ok(!existsSync(stale) && !existsSync(built), r.out);
+  assert.ok(existsSync(edited) && existsSync(notes), r.out);
+  assert.match(r.out, /kept edited, notes: landed and idle, but ignored files there would be lost/);
+  assert.ok(!existsSync(copied) && !existsSync(built), r.out);
 });
 
 test('sweep: a worktree whose folder was deleted loses its record; its branch goes only when main holds it', () => {
