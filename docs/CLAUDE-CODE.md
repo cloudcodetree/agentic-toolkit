@@ -34,15 +34,15 @@ claude plugin marketplace add <path to your clone of this repository>
 
 Every change is made in its own worktree under `.claude/worktrees/`, on a branch named `worktree-<name>`. Start one with `claude -w <name>`, or the EnterWorktree tool from a running session. Commit there, never in the main checkout.
 
-Land it as now: push the branch, open a pull request, merge. Then remove the worktree with `gate-worktree remove <path>`, or let the sweep do it.
+Land it as now: push the branch, open a pull request, merge with a merge commit. Then remove the worktree with `gate-worktree remove <path>`, or let the sweep do it. Both count a branch as landed once `origin/main` holds it, as last fetched. Neither fetches, so run `git fetch` after a merge on GitHub.
 
 At each session start in the main checkout, the sweep:
 
-- removes a worktree whose branch main holds and that sat idle 12 hours;
+- removes a worktree whose branch main holds and that sat idle 12 hours, with no checkout, commit or edit to an ignored file such as `.env` in that time;
 - clears the record of a worktree whose folder was deleted without git;
 - deletes each `worktree-` branch with no worktree that main already holds.
 
-A branch with commits main lacks is kept and named. A worktree in a temp folder is lost when the folder is cleared, so never put one there.
+A branch with commits main lacks is kept and named. A squash or rebase merge leaves the branch's own commits outside main, so delete that branch by hand. A worktree in a temp folder is lost when the folder is cleared, so never put one there.
 
 ## Guards
 

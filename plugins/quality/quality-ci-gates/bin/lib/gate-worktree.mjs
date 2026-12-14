@@ -22,10 +22,12 @@
 //                  sends nothing and runs no hook, so the push hook is run on the branch directly.
 //   land --local   rebases onto the local main and fast-forwards it: no push, no pull request, no
 //                  gate run until main itself is pushed.
-//   remove         removes a worktree and deletes its branch when main holds it. Uncommitted changes
-//                  stop it unless --discard. A branch with commits main lacks is kept and named.
+//   remove         removes a worktree and deletes its branch when main, or the remote main as last
+//                  fetched, holds it. Uncommitted changes stop it unless --discard. A branch with
+//                  commits neither holds is kept and named.
 //   sweep          removes session worktrees whose branch main already holds and that sat idle
-//                  `worktree.sweep_idle_hours`. Never the one you stand in. Then clears records of
+//                  `worktree.sweep_idle_hours`: no checkout, commit or edit to an ignored file in that
+//                  time. It does not fetch. Never the one you stand in. Then clears records of
 //                  deleted worktree folders and deletes landed session branches. Always exits 0.
 //   session-start  the plugin's SessionStart hook: setup in a session worktree, sweep in the main
 //                  checkout, and one line when main changed the files in `worktree.watch_paths`
@@ -234,12 +236,14 @@ function land(root, config, { local }) {
     say(`the gate printed no pass line for this push (SKIP_REVIEW=1, or no hooks here): ${url ?? 'the pull request'} is open, not merged`);
     return 1;
   }
+  const tip = gitOut(root, ['rev-parse', 'HEAD']);
   const merged = gh(['pr', 'merge', number, '--merge']);
   if (merged.status !== 0) { process.stdout.write(merged.stderr); say(`GitHub would not merge ${url} (above): land again`); return 1; }
   say(`${count} commit(s) from ${branch} merged: ${url}`);
+  // Deleted only while it still points at what was merged: a commit pushed after the merge stays.
   // The push gate passes a delete untouched, so this needs no --no-verify.
-  if (git(mainDir, ['push', '-q', R, '--delete', branch]).ok) say(`remote branch ${branch} deleted`);
-  else say(`remote branch ${branch} kept: git push ${R} --delete ${branch} failed`);
+  if (git(mainDir, ['push', '-q', `--force-with-lease=refs/heads/${branch}:${tip}`, R, '--delete', branch]).ok) say(`remote branch ${branch} deleted`);
+  else say(`remote branch ${branch} kept: it moved after the merge, or the delete failed`);
   git(mainDir, ['fetch', '-q', '--prune', R]);
   if (!git(mainDir, ['merge', '--ff-only', '-q', `${R}/${M}`]).ok) {
     say(`landed, but the main checkout's ${M} could not fast-forward to ${R}/${M}: clear what is in the way there and run git merge --ff-only ${R}/${M}`);
@@ -263,12 +267,40 @@ export function remove(target, config, { discard, quiet = false }) {
   git(repo, ['worktree', 'prune']);
   note(`${path.basename(root)} removed`);
   if (!branch || branch === config.main_branch) return 0;
-  if (git(repo, ['merge-base', '--is-ancestor', branch, config.main_branch]).ok && git(repo, ['branch', '-D', branch]).ok) {
-    note(`branch ${branch} deleted (on ${config.main_branch})`);
+  // Landed if main holds it, or the remote's main as last fetched: a pull request merged on the
+  // host reaches the local main only when someone pulls.
+  const holder = [config.main_branch, `refs/remotes/${config.remote}/${config.main_branch}`]
+    .find((ref) => git(repo, ['merge-base', '--is-ancestor', branch, ref]).ok);
+  if (holder && git(repo, ['branch', '-D', branch]).ok) {
+    note(`branch ${branch} deleted (on ${holder.replace('refs/remotes/', '')})`);
     return 0;
   }
   say(`branch ${branch} kept: it has commits ${config.main_branch} lacks (land them, or git branch -D ${branch})`);
   return 1;
+}
+
+const IGNORED_LIMIT = 20_000;
+
+/** When an ignored file in a worktree last changed. The dirty check never sees ignored files, and
+ *  removal deletes them, so a recent edit to one (a local .env) counts as activity. Linked folders
+ *  and clear_after_land builds are skipped. Past IGNORED_LIMIT entries it answers "now". */
+function newestIgnored(root, config) {
+  const disposable = matcher(config.worktree.clear_after_land);
+  let newest = 0; let seen = 0;
+  const visit = (at) => {
+    if (++seen > IGNORED_LIMIT) return false;
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (!st || st.isSymbolicLink()) return true;
+    newest = Math.max(newest, st.mtimeMs);
+    if (st.isDirectory()) for (const name of readdirSync(at)) if (!visit(path.join(at, name))) return false;
+    return true;
+  };
+  const listed = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).out.split('\0');
+  for (const rel of listed) {
+    if (!rel || disposable(rel.replace(/\/$/, ''))) continue;
+    if (!visit(path.join(root, rel))) return Date.now();
+  }
+  return newest;
 }
 
 export function sweep(repo, config, here = process.cwd()) {
@@ -288,7 +320,7 @@ export function sweep(repo, config, here = process.cwd()) {
         && git(p, ['rev-list', '--count', `${base}..HEAD`]).out.trim() === '0';
       if (ok) {
         const reflog = path.join(git(p, ['rev-parse', '--path-format=absolute', '--git-dir']).out.trim(), 'logs', 'HEAD');
-        const quiet = existsSync(reflog) && Date.now() - statSync(reflog).mtimeMs >= idle;
+        const quiet = existsSync(reflog) && Date.now() - Math.max(statSync(reflog).mtimeMs, newestIgnored(p, config)) >= idle;
         if (quiet && remove(p, config, { discard: false, quiet: true }) === 0 && !existsSync(p)) gone.push(path.basename(p));
       }
       entry = {};

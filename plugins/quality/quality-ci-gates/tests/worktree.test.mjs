@@ -117,15 +117,20 @@ test('land --local: rebased onto main and main fast-forwarded; a busy main check
   assert.match(gw(w, ['land', '--local']).out, /nothing new/);
 });
 
-function ghStandIn(origin) {
+/** A stand-in gh over a bare origin. `late` pushes one more commit to the branch just after merging. */
+function ghStandIn(origin, { late = false } = {}) {
   const state = tempDir('gh-state-');
+  const push = late ? `
+              b="refs/heads/$(cat "${state}/branch")"
+              c=$(echo late | git --git-dir="${origin}" commit-tree "$b^{tree}" -p "$b") && git --git-dir="${origin}" update-ref "$b" "$c" || exit 1` : '';
   const bin = standIns({ gh: `
 case "$1 $2" in
   "auth status") exit 0 ;;
   "pr list") [ -f "${state}/pr" ] && cat "${state}/pr"; exit 0 ;;
   "pr create") while [ $# -gt 0 ]; do [ "$1" = --head ] && echo "$2" > "${state}/branch"; shift; done
                echo "1 https://example.invalid/pr/1" > "${state}/pr"; exit 0 ;;
-  "pr merge") git --git-dir="${origin}" update-ref refs/heads/main "refs/heads/$(cat "${state}/branch")" && rm "${state}/pr"; exit $? ;;
+  "pr merge") git --git-dir="${origin}" update-ref refs/heads/main "refs/heads/$(cat "${state}/branch")" && rm "${state}/pr" || exit 1${push}
+              exit 0 ;;
 esac
 exit 1` });
   return { bin, state };
@@ -159,6 +164,21 @@ test('land: merged by pull request only on the gate\'s own pass line for this co
   assert.equal(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/remotes/origin/worktree-e'], { cwd: dir, env: env() }).status, 1, 'and from the tracking refs');
 });
 
+test('land: a commit pushed to the branch after the merge keeps the remote branch', () => {
+  const dir = hookedProject();
+  const origin = path.join(dir, '..', 'origin.git');
+  const { bin } = ghStandIn(origin, { late: true });
+  const w = wt(dir, 'late');
+  put(w, 'feature.js', 'export const f = 1;\n');
+  git(w, 'add', '-A'); git(w, 'commit', '-q', '--no-verify', '-m', 'feature');
+  const merged = git(w, 'rev-parse', 'HEAD');
+  const r = gw(w, ['land'], { PATH: `${standIns({ claude: PASS })}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, QUALITY_CI_GATES_BIN: BIN });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /remote branch worktree-late kept: it moved after the merge/);
+  const tip = spawnSync('git', ['--git-dir', origin, 'rev-parse', 'refs/heads/worktree-late'], { env: env(), encoding: 'utf8' }).stdout.trim();
+  assert.ok(tip && tip !== merged, 'the late commit is still on the remote');
+});
+
 test('remove: uncommitted work and unlanded branches are kept; landed ones go', () => {
   const dir = project();
   const w = wt(dir, 'f');
@@ -176,6 +196,19 @@ test('remove: uncommitted work and unlanded branches are kept; landed ones go', 
   assert.equal(spawnSync('git', ['rev-parse', '--verify', '-q', 'worktree-g'], { cwd: dir, env: env() }).status, 1);
 });
 
+test('remove: a branch merged on the host, fetched but not pulled, counts as landed', () => {
+  const dir = project();
+  const origin = path.join(dir, '..', 'origin.git');
+  const w = wt(dir, 'hosted');
+  put(w, 'x.txt', 'x\n'); git(w, 'add', '-A'); git(w, 'commit', '-q', '--no-verify', '-m', 'hosted');
+  git(w, 'push', '-q', '--no-verify', 'origin', 'worktree-hosted');
+  spawnSync('git', ['--git-dir', origin, 'update-ref', 'refs/heads/main', 'refs/heads/worktree-hosted'], { env: env() });
+  git(dir, 'fetch', '-q', 'origin');
+  const r = gw(dir, ['remove', w]);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /branch worktree-hosted deleted \(on origin\/main\)/);
+});
+
 test('sweep: only idle worktrees whose branch main already holds', () => {
   const dir = project();
   const idle = wt(dir, 'idle');
@@ -189,6 +222,23 @@ test('sweep: only idle worktrees whose branch main already holds', () => {
   assert.match(r.out, /swept idle/);
   assert.ok(!existsSync(idle));
   assert.ok(existsSync(fresh) && existsSync(busy));
+});
+
+test('sweep: a recent edit to an ignored file keeps an idle worktree; builds to clear do not', () => {
+  const dir = project({ worktree: { clear_after_land: ['build-*'] } });
+  const edited = wt(dir, 'edited');
+  const stale = wt(dir, 'stale');
+  const built = wt(dir, 'built');
+  put(edited, 'local.settings', 'changed today\n');
+  put(stale, 'local.settings', 'old\n');
+  put(built, 'build-out/app.js', 'x\n');
+  const old = new Date(Date.now() - 48 * 3600_000);
+  utimesSync(path.join(stale, 'local.settings'), old, old);
+  for (const w of [edited, stale, built]) utimesSync(path.join(git(w, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
+  const r = gw(dir, ['sweep']);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(existsSync(edited), 'the fresh .env-like file is kept with its worktree');
+  assert.ok(!existsSync(stale) && !existsSync(built), r.out);
 });
 
 test('sweep: a worktree whose folder was deleted loses its record; its branch goes only when main holds it', () => {
