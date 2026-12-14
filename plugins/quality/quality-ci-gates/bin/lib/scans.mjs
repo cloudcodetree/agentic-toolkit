@@ -45,6 +45,8 @@ const PRESETS = {
       `${EDGE}noreply@[A-Za-z0-9.-]+`,
       `${EDGE}[A-Za-z0-9._%+-]+@example\\.(com|org|net)(?![A-Za-z0-9-]|\\.[A-Za-z0-9])`,
       `${EDGE}git@[A-Za-z0-9.-]+:`,
+      // GitHub's public support address, which Dependabot signs every commit with.
+      `${EDGE}support@github\\.com(?![A-Za-z0-9-]|\\.[A-Za-z0-9])`,
     ] },
   ],
 };
