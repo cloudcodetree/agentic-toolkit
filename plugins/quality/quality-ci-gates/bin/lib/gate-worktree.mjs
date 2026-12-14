@@ -297,7 +297,8 @@ function newestIgnored(root, config) {
   };
   const listed = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).out.split('\0');
   for (const rel of listed) {
-    if (!rel || disposable(rel.replace(/\/$/, ''))) continue;
+    // Exempt only what clearBuilds would clear: a top-level folder. A file named like one counts.
+    if (!rel || (/^[^/]+\/$/.test(rel) && disposable(rel.slice(0, -1)))) continue;
     if (!visit(path.join(root, rel))) return Date.now();
   }
   return newest;

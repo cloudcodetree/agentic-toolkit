@@ -229,15 +229,18 @@ test('sweep: a recent edit to an ignored file keeps an idle worktree; builds to 
   const edited = wt(dir, 'edited');
   const stale = wt(dir, 'stale');
   const built = wt(dir, 'built');
+  const notes = wt(dir, 'notes');
   put(edited, 'local.settings', 'changed today\n');
   put(stale, 'local.settings', 'old\n');
   put(built, 'build-out/app.js', 'x\n');
+  put(notes, 'build-notes.txt', 'a file named like a build folder\n');
   const old = new Date(Date.now() - 48 * 3600_000);
   utimesSync(path.join(stale, 'local.settings'), old, old);
-  for (const w of [edited, stale, built]) utimesSync(path.join(git(w, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
+  for (const w of [edited, stale, built, notes]) utimesSync(path.join(git(w, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
   const r = gw(dir, ['sweep']);
   assert.equal(r.code, 0, r.out);
   assert.ok(existsSync(edited), 'the fresh .env-like file is kept with its worktree');
+  assert.ok(existsSync(notes), 'only a build folder is exempt, not a file that matches its pattern');
   assert.ok(!existsSync(stale) && !existsSync(built), r.out);
 });
 

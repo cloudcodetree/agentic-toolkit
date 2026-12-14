@@ -42,7 +42,7 @@ At each session start in the main checkout, the sweep:
 - clears the record of a worktree whose folder was deleted without git;
 - deletes each `worktree-` branch with no worktree that main already holds.
 
-A branch with commits main lacks is kept and named. A squash or rebase merge leaves the branch's own commits outside main, so delete that branch by hand. A worktree in a temp folder is lost when the folder is cleared, so never put one there.
+A branch with commits main lacks is kept and named. A squash or rebase merge leaves the branch's own commits outside main, so the sweep keeps that worktree. Run `gate-worktree remove <path>`, which keeps the branch and names it, then `git branch -D` it. A worktree in a temp folder is lost when the folder is cleared, so never put one there.
 
 ## Guards
 
