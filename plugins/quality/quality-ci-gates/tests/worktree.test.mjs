@@ -243,6 +243,39 @@ test('remove: ignored files that may be work stop it; copies, links and build fo
   assert.ok(!existsSync(w2));
 });
 
+test('remove: a copy counts only against a regular file in main; a folder is judged by its files', () => {
+  const dir = project();
+  put(dir, '.gitignore', 'node_modules\n.claude/worktrees\nlocal.settings\nbuild-*\n.local/\n');
+  git(dir, 'commit', '-q', '-am', 'ignore .local');
+  put(dir, '.local/config', 'shared\n');
+  const folder = wt(dir, 'folder');
+  put(folder, '.local/config', 'shared\n');
+  assert.equal(gw(dir, ['remove', folder]).code, 0, 'an ignored folder holding only copies is not work');
+  const linked = wt(dir, 'linked');
+  put(linked, 'local.settings', 'the only copy\n');
+  rmSync(path.join(dir, 'local.settings'));
+  symlinkSync(path.join(linked, 'local.settings'), path.join(dir, 'local.settings'));
+  const r = gw(dir, ['remove', linked]);
+  assert.equal(r.code, 1, 'a main-side link to the file is not a copy');
+  assert.match(r.out, /would be lost: local\.settings/);
+  rmSync(path.join(dir, 'local.settings'));
+  mkdirSync(path.join(dir, 'local.settings'));
+  const odd = gw(dir, ['remove', linked]);
+  assert.equal(odd.code, 1, 'a folder where main has the file is work, not a crash');
+  assert.match(odd.out, /would be lost: local\.settings/);
+});
+
+test('sweep: a worktree on a branch without the session prefix is never touched', () => {
+  const dir = project();
+  const other = path.join(dir, '.claude/worktrees', 'other');
+  git(dir, 'worktree', 'add', '-q', '-b', 'feature-x', other);
+  const old = new Date(Date.now() - 48 * 3600_000);
+  utimesSync(path.join(git(other, 'rev-parse', '--path-format=absolute', '--git-dir'), 'logs/HEAD'), old, old);
+  assert.equal(gw(dir, ['sweep']).code, 0);
+  assert.ok(existsSync(other));
+  assert.equal(spawnSync('git', ['rev-parse', '--verify', '-q', 'feature-x'], { cwd: dir, env: env() }).status, 0);
+});
+
 test('sweep: an idle landed worktree holding ignored work is kept and named', () => {
   const dir = project({ worktree: { clear_after_land: ['build-*'] } });
   const edited = wt(dir, 'edited');

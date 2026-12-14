@@ -23,14 +23,15 @@
 //   land --local   rebases onto the local main and fast-forwards it: no push, no pull request, no
 //                  gate run until main itself is pushed.
 //   remove         removes a worktree and deletes its branch when main, or the remote main as last
-//                  fetched, holds it. Uncommitted changes, and ignored files that may be work (not a
-//                  linked folder, a build to clear, or a copy of the main checkout's file), stop it
-//                  unless --discard. A branch with
-//                  commits neither holds is kept and named.
-//   sweep          removes session worktrees whose branch main already holds and that sat idle
-//                  `worktree.sweep_idle_hours` since the last checkout or commit, through remove, so
-//                  one holding ignored work is kept and named. It does not fetch. Never the one you stand in. Then clears records of
-//                  deleted worktree folders and deletes landed session branches. Always exits 0.
+//                  fetched, holds it. Uncommitted changes, and ignored files that may be work (not
+//                  a linked folder, a build to clear, or a copy of the main checkout's file), stop
+//                  it unless --discard. A branch with commits neither holds is kept and named.
+//   sweep          removes session worktrees, under `worktree.folder` on a `worktree.branch_prefix`
+//                  branch, whose branch main already holds and that sat `worktree.sweep_idle_hours`
+//                  with no checkout or commit. It goes through remove, so one holding ignored work
+//                  is kept and named. It does not fetch. Never the one you stand in. Then clears
+//                  records of deleted worktree folders and deletes landed session branches. Always
+//                  exits 0.
 //   session-start  the plugin's SessionStart hook: setup in a session worktree, sweep in the main
 //                  checkout, and one line when main changed the files in `worktree.watch_paths`
 //                  since this worktree branched. Silent unless `worktree.session_start` is true.
@@ -287,19 +288,31 @@ export function remove(target, config, { discard, quiet = false }) {
   return 1;
 }
 
+const IGNORED_LIMIT = 20_000;
+
 /** Ignored entries in a worktree that removal would delete and that may be someone's work: the
  *  dirty check never sees them. Not counted: a linked folder, a top-level clear_after_land build
- *  folder, a file identical to the main checkout's copy (setup copied it in). */
+ *  folder, a file whose main-checkout twin is a regular file with the same bytes (setup copied it
+ *  in). A folder counts when any file in it does. Past IGNORED_LIMIT entries, or when a comparison
+ *  fails, the entry counts. */
 function ignoredWork(root, main, config) {
   const disposable = matcher(config.worktree.clear_after_land);
+  let seen = 0;
+  const copied = (rel) => lstatSync(path.join(main, rel), { throwIfNoEntry: false })?.isFile()
+    && readFileSync(path.join(main, rel)).equals(readFileSync(path.join(root, rel)));
+  const holdsWork = (rel) => {
+    if (++seen > IGNORED_LIMIT) return true;
+    try {
+      const st = lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink()) return false;
+      if (st.isFile()) return !copied(rel);
+      if (!st.isDirectory()) return true;
+      return readdirSync(path.join(root, rel)).some((name) => holdsWork(path.join(rel, name)));
+    } catch { return true; }
+  };
   const listed = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']).out.split('\0');
-  return listed.map((rel) => rel.replace(/\/$/, '')).filter((rel) => {
-    const st = rel && lstatSync(path.join(root, rel), { throwIfNoEntry: false });
-    if (!st || st.isSymbolicLink()) return false;
-    if (st.isDirectory()) return !(!rel.includes('/') && disposable(rel));
-    const twin = path.join(main, rel);
-    return !(existsSync(twin) && readFileSync(twin).equals(readFileSync(path.join(root, rel))));
-  });
+  return listed.filter((rel) => rel && !(/^[^/]+\/$/.test(rel) && disposable(rel.slice(0, -1))))
+    .map((rel) => rel.replace(/\/$/, '')).filter(holdsWork);
 }
 
 export function sweep(repo, config, here = process.cwd()) {
@@ -315,7 +328,7 @@ export function sweep(repo, config, here = process.cwd()) {
     else if (line.startsWith('branch ')) entry.branch = line.slice(7);
     else if (line === '' && entry.path) {
       const p = entry.path;
-      const ok = p.startsWith(folder) && entry.branch && !`${path.resolve(here)}${path.sep}`.startsWith(`${p}${path.sep}`)
+      const ok = p.startsWith(folder) && entry.branch?.startsWith(`refs/heads/${config.worktree.branch_prefix}`) && !`${path.resolve(here)}${path.sep}`.startsWith(`${p}${path.sep}`)
         && git(p, ['rev-list', '--count', `${base}..HEAD`]).out.trim() === '0';
       if (ok) {
         const reflog = path.join(git(p, ['rev-parse', '--path-format=absolute', '--git-dir']).out.trim(), 'logs', 'HEAD');
