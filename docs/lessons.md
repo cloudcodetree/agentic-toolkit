@@ -2,7 +2,7 @@
 kind: lessons
 owner: maintainer
 status: current
-last_verified: 2026-12-09
+last_verified: 2026-12-14
 ---
 
 # Lessons
@@ -20,6 +20,18 @@ Entry shape:
 - **Lesson:** the general rule, written so it applies next time.
 - **Changed:** the spoke, rule, check or test that now carries it, as a link.
 ```
+
+## 2026-12-14: A follow-up commit cannot clear the content scan
+
+- **What happened:** A pull request added a README line holding an email address that the same pull request newly allowed. CI's content scan judges each commit of a pull request on its own, with main's rules, so it flagged the line. A second commit that reworded the line still failed, because the first commit was judged alone. The branch could not be rewritten, so the pull request was replaced by a fresh one with clean commits.
+- **Lesson:** Before pushing to a pull request, make each commit pass the scan by itself under main's current rules. A rule a pull request adds does not apply to that pull request.
+- **Changed:** A [CLAUDE.md gotcha](../CLAUDE.md#gotchas). The rule in the [CI workflow](../.github/workflows/ci-gates.yml) is unchanged: judging each commit alone stops a later commit from hiding an earlier one.
+
+## 2026-12-14: Tests passed on Node 26 and failed on CI's Node 22
+
+- **What happened:** The full suite passed locally on Node 26, but CI on Node 22 failed on every pull request and on `main`. Node 22's `node --test` takes no folder, and a test whose only pending timer was unref'd was cancelled with the three after it.
+- **Lesson:** CI's Node version is the one that counts. Name test files by glob, and keep a test's own wait on a ref'd timer.
+- **Changed:** The [gate config](../.claude/quality-ci-gates.json) and the [harvest test script](../tools/harvest/package.json) name files by glob. The [e2e driver test](../plugins/quality/quality-e2e-testing/tests/driver.test.mjs) uses a ref'd timer. A [CLAUDE.md gotcha](../CLAUDE.md#gotchas) names CI's version.
 
 ## 2026-12-09: A cleared temp folder took ten worktrees with it
 

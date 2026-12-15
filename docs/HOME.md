@@ -2,7 +2,7 @@
 kind: hub
 owner: maintainer
 status: current
-last_verified: 2026-12-06
+last_verified: 2026-12-14
 ---
 
 # agentic-toolkit knowledge base
@@ -15,7 +15,8 @@ The material under `research/` comes with rules: read [Rules for this material](
 
 | Area | State | Next step | Updated |
 |---|---|---|---|
-| Plugins | 16 plugins in 5 domains, all passing `pnpm validate:plugins` and their tests. The root README's table and `.claude-plugin/marketplace.json` are the current list | None open. This repo now works in session worktrees through its own `quality-ci-gates`, whose sweep also clears deleted worktrees and landed branches | 2026-12-09 |
+| Plugins | 16 plugins in 5 domains, all passing `pnpm validate:plugins` and their tests. The root README's table and `.claude-plugin/marketplace.json` are the current list | None open. This repo works in session worktrees through its own `quality-ci-gates`. Its sweep clears deleted worktrees and landed branches, and `gate-worktree remove` refuses to delete ignored work such as an edited `.env` without `--discard` | 2026-12-14 |
+| Repository and CI | Public on GitHub since 2026-12-09. Every pull request runs the content scans and the push gate's checks on Node 22, and a CodeRabbit review. CI passes on `main` at `2d31a8e`. A merged branch is deleted on GitHub. Dependabot bumps the action pins, and gets the private-terms list as its own secret | Make the two CI jobs required checks on `main` | 2026-12-14 |
 | Harvest tool | `tools/harvest/` snapshots named projects and their tracked tooling, reports coverage, lints plugins, writes the marketplace list, and runs the public check: private terms and copied prose, at commit, push and in CI. Every source is mapped or left out with a reason | None open | 2026-12-09 |
 | Adoption | Ten of the owner's projects are migrated on unmerged branches: `claude-plugins-migration` in nine, and `worktree-plugins-migration` in the one whose own flow lands `worktree-*` branches. 96% of their hand-made Claude pieces are removed: 10,534 lines down to 390. Counting every line under `.claude/`, 81% is gone: 12,347 down to 2,342. What stays is project facts, product rules, permission rules, or pieces waiting on a plugin gap below. The marketplace is the public GitHub repo `cloudcodetree/agentic-toolkit`, started fresh on 2026-12-09. Nine branches pin a commit of the earlier private repo and must move to the public one. The tenth relies on the marketplace being added at user level, because its public-readiness gate refuses the repo path | Review and merge one branch | 2026-12-07 |
 | MCP servers | None yet. `mcp/` is created with the first server | None open | 2026-12-06 |
@@ -24,6 +25,7 @@ The material under `research/` comes with rules: read [Rules for this material](
 
 ## Open actions
 
+- [ ] Protect `main`: require the checks "Content scans on every added line" and "The push gate's checks" before merge (maintainer, added 2026-12-14)
 - [ ] When the marketplace changes, move each project's `extraKnownMarketplaces` pin to the new commit. A project keeps the plugins of the commit it pins (maintainer, added 2026-12-07)
 - [ ] Close the plugin gaps the migrations found, all in `quality-guardrails` or `quality-ci-gates`, which need a session started with `GUARDRAILS_UNLOCK=1` for the first: a guard for network calls to restricted domains; path-guard treating a nested repo as part of the main checkout; session-context running project commands; worktree-start for a nested repo and a per-prompt notice that main changed (maintainer, added 2026-12-06)
 - [ ] `engineering-feature-delivery` watch-upstream: a setting for a project-owned refresh command and its own knowledge-base format (maintainer, added 2026-12-06)

@@ -79,6 +79,8 @@ The project wiki is `docs/`. Its hub is `docs/HOME.md`: read its Status and Open
 
 ## Gotchas
 
+- CI runs Node 22. Name test files by glob: `node --test` there takes no folder. Why: [lesson 2026-12-14](docs/lessons.md).
+- CI's content scan judges each commit of a pull request alone, with main's rules. A flagged line needs a branch with clean commits, not a follow-up commit. Why: [lesson 2026-12-14](docs/lessons.md).
 - A plugin cannot carry rule files or a CLAUDE.md. Those need to be copied into a project.
 - A plugin's hooks run in every project where the plugin is enabled. Defaults must be safe everywhere.
 - A plugin's name prefixes every agent and command in it: `quality-code-review:code-reviewer`. Renaming a plugin renames all of them.
