@@ -224,44 +224,57 @@ function ignoreProbes(projectReal, abs) {
   return probes;
 }
 
-// The nearest folder at or above dir, a physical path, that holds a .git entry, or null when none
-// does up to the filesystem root. An entry that cannot be checked counts as present.
-function repoRootOf(dir) {
-  for (let d = dir; ; d = path.dirname(d)) {
-    try {
-      fs.lstatSync(path.join(d, '.git'));
-      return d;
-    } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return d;
-    }
-    if (path.dirname(d) === d) return null;
+// True when dir holds a .git entry. An entry that cannot be checked counts as present.
+function hasGitEntry(dir) {
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return true;
+  } catch (error) {
+    return error.code !== 'ENOENT' && error.code !== 'ENOTDIR';
   }
+}
+
+// Every folder at or above dir, a physical path, that holds a .git entry, nearest first.
+function enclosingRepos(dir, cache) {
+  if (!cache.has(dir)) {
+    const parent = path.dirname(dir);
+    const above = parent === dir ? [] : enclosingRepos(parent, cache);
+    cache.set(dir, hasGitEntry(dir) ? [dir, ...above] : above);
+  }
+  return cache.get(dir);
 }
 
 const why = (run) => (run.error ? run.error.message : (run.stderr ?? '').trim());
 
-// Files their source repo gitignores. They are machine-local or private by the owner's own marking.
-// Each probe is asked of the repo it really sits in, so a repo nested in a plain folder counts too.
-// A git failure stops the scan: this check must never pass by accident. A probe has no repo only
-// when no .git entry exists from its folder up to the filesystem root.
+// Files a repo they sit in gitignores. They are machine-local or private by the owner's own marking.
+// A probe is asked of the nearest repo it really sits in. Each repo further out is asked about the
+// root of the repo nested in it, since git answers nothing for a path inside a nested repo. One
+// that ignores it hides everything inside. A git failure stops the scan: this check must never pass
+// by accident. A probe has no repo only when no .git entry exists from its folder up to the
+// filesystem root. Paths go in and out NUL-separated, so no name is quoted.
 function gitIgnored(projectDir, absPaths) {
   if (!absPaths.length) return new Set();
   const projectReal = realpath(projectDir);
   const probesOf = new Map(absPaths.map((abs) => [abs, ignoreProbes(projectReal, path.join(projectReal, path.relative(projectDir, abs)))]));
-  const byRoot = new Map();
+  const cache = new Map();
+  const asks = new Map(); // repo root -> paths to ask it about
+  const asksOf = new Map(); // probe -> [repo root, path] pairs; any hit ignores the probe
   for (const probe of new Set([...probesOf.values()].flat())) {
-    const root = repoRootOf(path.dirname(probe));
-    if (root) byRoot.set(root, [...(byRoot.get(root) ?? []), probe]);
+    const repos = enclosingRepos(path.dirname(probe), cache);
+    const pairs = repos.map((root, i) => [root, i === 0 ? probe : repos[i - 1]]);
+    asksOf.set(probe, pairs);
+    for (const [root, p] of pairs) asks.set(root, new Set([...(asks.get(root) ?? []), p]));
   }
   const hits = new Set();
-  for (const [root, probes] of byRoot) {
-    const run = spawnSync('git', ['-C', root, 'check-ignore', '--stdin'], { input: probes.join('\n'), encoding: 'utf8' });
+  for (const [root, paths] of asks) {
+    const run = spawnSync('git', ['-C', root, 'check-ignore', '-z', '--stdin'], { input: [...paths].join('\0') + '\0', encoding: 'utf8' });
     if (run.error || (run.status !== 0 && run.status !== 1)) {
       throw new Error(`git check-ignore failed in ${root}: ${why(run)}`);
     }
-    for (const line of run.stdout.split('\n')) if (line) hits.add(line);
+    for (const p of run.stdout.split('\0')) if (p) hits.add(`${root}\0${p}`);
   }
-  return new Set(absPaths.filter((abs) => probesOf.get(abs).some((probe) => hits.has(probe))));
+  const ignored = (probe) => asksOf.get(probe).some(([root, p]) => hits.has(`${root}\0${p}`));
+  return new Set(absPaths.filter((abs) => probesOf.get(abs).some(ignored)));
 }
 
 function makePiece(project, claudeDir, kind, rel, files) {

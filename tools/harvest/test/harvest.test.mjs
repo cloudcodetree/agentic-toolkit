@@ -374,6 +374,32 @@ test('a file gitignored by a repo nested in a non-git project is left out', () =
   assert.ok(!fx.exists('tools/harvest/.data/sources/open/agents/local.md'));
 });
 
+test('a nested repo that an outer repo gitignores is left out', () => {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.gitignore', '/nested/\n');
+  fx.put('open/nested/.claude/agents/zzinner.md', agent('zzinner'));
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open/nested')]);
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+  assert.deepEqual(scanResult.skipped, [{ id: 'open:agent/zzinner', reason: 'gitignored in its source repo' }]);
+  assert.doesNotMatch(fs.readFileSync(path.join(fx.repo, 'tools/harvest/.data/inventory.json'), 'utf8'), /zzinner\.md/);
+});
+
+test('a gitignored file with a non-ASCII name is left out', () => {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.claude/agents/café-local.md', agent('café-local'));
+  fx.put('open/.gitignore', '*-local.md\n');
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+  assert.deepEqual(scanResult.skipped, [{ id: 'open:agent/café-local', reason: 'gitignored in its source repo' }]);
+});
+
 test('the gitignore check still works when a folder is a symlink', () => {
   const fx = fixture({ families: each('open') });
   fx.put('open/.claude/skills/tool/SKILL.md', '---\nname: tool\n---\n');
