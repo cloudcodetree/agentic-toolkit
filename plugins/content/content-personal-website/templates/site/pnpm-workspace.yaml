@@ -1,0 +1,8 @@
+# pnpm settings for this one-package project (pnpm 10 and later read them here).
+# Raise transitive build-time packages past known advisories, so `pnpm audit --audit-level=high`
+# passes on a fresh install. Drop a line once the parent package ships the fixed version itself.
+overrides:
+  # next 15 bundles postcss 8.4.31 (high: source map path traversal).
+  next>postcss: ^8.5.23
+  # @tailwindcss/typography pins postcss-selector-parser 6.0.10 (moderate).
+  '@tailwindcss/typography>postcss-selector-parser': ^6.1.6
