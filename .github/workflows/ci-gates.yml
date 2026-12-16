@@ -86,11 +86,18 @@ jobs:
           echo "RANGE=$range" >> "$GITHUB_ENV"
       - name: Private terms in added lines, commit messages and the whole tree
         # The list goes only to the base branch's scripts, and never to a run of a fork's or
-        # Dependabot's pull request: a Dependabot bump changes the actions this job runs.
+        # Dependabot's pull request: a Dependabot bump changes the actions this job runs. Where the
+        # list is given, HARVEST_REQUIRE_TERMS=1 makes the check read it from the environment only,
+        # never from the judged checkout. Where it is not, the check does not run at all.
         env:
+          TRUSTED: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')) && '1' || '0' }}
           HARVEST_PRIVATE_TERMS: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')) && secrets.HARVEST_PRIVATE_TERMS || '' }}
-          HARVEST_REQUIRE_TERMS: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')) && '1' || '0' }}
+          HARVEST_REQUIRE_TERMS: '1'
         run: |
+          if [ "$TRUSTED" != 1 ]; then
+            echo "private terms: skipped, a fork's or Dependabot's pull request gets no list; read the change before merging"
+            exit 0
+          fi
           harvest=$GITHUB_WORKSPACE/rules/tools/harvest/bin/harvest.mjs
           [ -f "$harvest" ] || harvest=$GITHUB_WORKSPACE/judged/tools/harvest/bin/harvest.mjs
           cd judged
@@ -102,8 +109,8 @@ jobs:
     # Runs for every pull request, like scans: CI has no proof that the push gate ran.
     # The command list comes from the base commit's settings, so a pull request cannot empty it or
     # break the file to run nothing. A command a pull request adds runs here once it is merged.
-    # No pull request code runs before the base copy is read: the install runs no scripts, what to
-    # run is decided before it, and the base copy is checked out again, fresh, after it.
+    # Nothing is installed: the repository has no dependencies, so no pull request code runs before
+    # the base copy is read.
     # This job gets no private-terms list: its commands are pull request code. The public check in
     # its list says it was skipped; the scans job runs it on the whole tree with the base's scripts.
     runs-on: ubuntu-latest
@@ -116,7 +123,7 @@ jobs:
         with:
           path: judged
           persist-credentials: false
-      - name: Check out the base commit's gate scripts and settings, to decide what runs
+      - name: Check out the base commit's gate scripts and settings
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
@@ -130,52 +137,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Decide from the base commit, before any pull request code runs
-        id: base
-        working-directory: ${{ github.workspace }}
-        run: |
-          config=rules/.claude/quality-ci-gates.json
-          if [ -f "$config" ] && [ -f rules/tools/ci-gates/gate-run ]; then
-            echo "from=base" >> "$GITHUB_OUTPUT"
-            # --allow-empty only when the base settings were read and their list is empty.
-            empty=$(node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const l = c && c.pre_push && c.pre_push.commands; process.stdout.write(Array.isArray(l) && l.length === 0 ? "1" : "0")' "$config" || echo 0)
-            echo "allow_empty=$empty" >> "$GITHUB_OUTPUT"
-          else
-            echo "the base commit has no settings or tools/ci-gates yet: this run uses the pull request's copy"
-            echo "from=pr" >> "$GITHUB_OUTPUT"
-            echo "allow_empty=0" >> "$GITHUB_OUTPUT"
-          fi
-          rm -rf rules
-      - name: Install, running no install scripts
-        run: if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
-      - name: Clear the base copy's folder
-        working-directory: ${{ github.workspace }}
-        run: rm -rf "$GITHUB_WORKSPACE/rules"
-      - name: Check out the base commit's gate scripts and settings, after the install
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          path: rules
-          persist-credentials: false
-          sparse-checkout: |
-            tools/ci-gates
-            plugins/quality/quality-ci-gates/bin
-            .claude/quality-ci-gates.json
-          sparse-checkout-cone-mode: false
       # No GATE_SINCE here: CI runs every check in full.
       - name: Run pre_push.commands
-        env:
-          FROM: ${{ steps.base.outputs.from }}
-          ALLOW_EMPTY: ${{ steps.base.outputs.allow_empty }}
         run: |
-          if [ "$FROM" = base ]; then
-            config=../rules/.claude/quality-ci-gates.json
-            scripts=../rules/tools/ci-gates
-          else
+          config=../rules/.claude/quality-ci-gates.json
+          scripts=../rules/tools/ci-gates
+          if [ ! -f "$config" ] || [ ! -f "$scripts/gate-run" ]; then
+            # Only the pull request that first adds the settings or the scripts gets here.
+            echo "the base commit has no settings or tools/ci-gates yet: this run uses the pull request's copy"
             config=.claude/quality-ci-gates.json
             scripts=tools/ci-gates
           fi
-          set -- --from pre_push.commands --config "$config"
-          [ "$ALLOW_EMPTY" = 1 ] && set -- "$@" --allow-empty
-          node "$scripts/gate-run" "$@"
-
+          node "$scripts/gate-run" --from pre_push.commands --config "$config"
