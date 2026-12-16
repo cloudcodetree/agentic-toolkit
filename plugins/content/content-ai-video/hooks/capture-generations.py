@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -347,40 +348,89 @@ def find_urls(text):
     return out
 
 
-# The ledger is usually committed, so the submit command is logged with its secrets replaced.
+# The ledger is usually committed, so the submit command is logged with its secrets replaced. The
+# command is split into shell words first, so quoting and line continuations cannot hide a value.
 REDACTED = "[REDACTED]"
 COMMAND_LIMIT = 2000
-# A whole word of a name, so --keyframe, --author and --design are left alone.
-SECRET_WORD = r"(?:key|token|secret|password|passwd|passphrase|pass|auth|authorization|credentials?|cookie|session|signature|sig)(?![a-z0-9])"
-REDACTIONS = [
-    # Flags whose name says secret: --api-key VALUE, --password=VALUE.
-    (re.compile(r"(?<![^\s\"'])(--?(?:[a-z0-9]+[-_])*" + SECRET_WORD + r"(?:[-_][a-z0-9]+)*)(=|\s+)(\"[^\"]*\"|'[^']*'|[^\s\"']+)", re.IGNORECASE),
-     lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}"),
-    # Environment assignments: GEN_API_KEY=VALUE.
-    (re.compile(r"(?<![^\s\"'])((?:[a-z0-9]+_)*" + SECRET_WORD + r"(?:_[a-z0-9]+)*)=(\"[^\"]*\"|'[^']*'|[^\s\"']+)", re.IGNORECASE),
-     lambda m: f"{m.group(1)}={REDACTED}"),
-    # Header values for authorization, keys and cookies.
-    (re.compile(r"((?:proxy-)?authorization|x-api-key|api-key|x-auth-token|cookie)(\s*:\s*)[^\"'\n]+", re.IGNORECASE),
-     lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}"),
-    # Schemes that carry a credential, wherever they appear.
-    (re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"), lambda m: f"{m.group(1)} {REDACTED}"),
-    # A user and password in a URL.
-    (re.compile(r"(://)[^/\s:@\"']+:[^/\s@\"']+@"), lambda m: f"{m.group(1)}{REDACTED}@"),
-    # A secret in a query string.
-    (re.compile(r"([?&](?:[a-z0-9]+_)*" + SECRET_WORD + r"(?:_[a-z0-9]+)*=)[^&\s\"']+", re.IGNORECASE), lambda m: f"{m.group(1)}{REDACTED}"),
-    # Token shapes: JSON web tokens, and long strings that mix cases and digits like a generated key.
-    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), lambda m: REDACTED),
-    (re.compile(r"[A-Za-z0-9_+/=-]{24,}"),
-     lambda m: REDACTED if re.search(r"[a-z]", m.group(0)) and re.search(r"[A-Z]", m.group(0)) and re.search(r"\d", m.group(0)) else m.group(0)),
+UNPARSED = "[not logged: the command could not be split into shell words]"
+# A name is secret when, lower-cased with its separators removed, it holds one of these words,
+# or ends in one of the short ones. So api-key, api_key and apikey match, and keyframe does not.
+SECRET_WORDS = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey",
+                "accesskey", "privatekey", "authorization", "cookie", "session", "signature", "bearer")
+SECRET_ENDINGS = ("key", "auth", "pass", "pwd", "sig")
+USER_FLAGS = ("-u", "--user", "--proxy-user")
+TOKEN_SHAPES = [
+    re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"),
+    re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+    re.compile(r"\b[0-9a-fA-F]{32,}\b"),
 ]
+MIXED = re.compile(r"[A-Za-z0-9_+/=-]{24,}")
+
+
+def secret_name(name):
+    flat = re.sub(r"[^a-z0-9]", "", name.lower())
+    return bool(flat) and (any(w in flat for w in SECRET_WORDS) or flat.endswith(SECRET_ENDINGS))
+
+
+def mixed_token(m):
+    t = m.group(0)
+    looks_generated = re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) and re.search(r"\d", t)
+    return REDACTED if looks_generated else t
+
+
+def redact_text(text):
+    """Secrets inside one shell word: a URL password, query values, auth schemes, JSON values,
+    a header value, and token-shaped strings (web tokens, UUIDs, long hex, generated keys)."""
+    text = re.sub(r"(://)[^/\s@]+:[^/\s@]+@", lambda m: f"{m.group(1)}{REDACTED}@", text)
+    text = re.sub(r"([?&;])([^=&\s#]+)=([^&\s#]*)",
+                  lambda m: f"{m.group(1)}{m.group(2)}={REDACTED}" if secret_name(m.group(2)) else m.group(0), text)
+    text = re.sub(r"\b(Bearer|Basic|Token|Digest)\s+\S+", lambda m: f"{m.group(1)} {REDACTED}", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\"([^\"\\]*)\"\s*:\s*)(\"(?:\\.|[^\"\\])*\"|[^,}\s]+)",
+                  lambda m: f"{m.group(1)}\"{REDACTED}\"" if secret_name(m.group(2)) else m.group(0), text)
+    text = re.sub(r"^([A-Za-z0-9-]+)(\s*:\s*)(.+)$",
+                  lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}" if secret_name(m.group(1)) else m.group(0), text)
+    for shape in TOKEN_SHAPES:
+        text = shape.sub(REDACTED, text)
+    return MIXED.sub(mixed_token, text)
+
+
+def redact_words(words):
+    out = []
+    hide_next = False
+    for word in words:
+        if hide_next:
+            out.append(REDACTED)
+            hide_next = False
+            continue
+        flag = re.match(r"^(-{1,2}[A-Za-z0-9][\w-]*)=(.*)$", word, re.DOTALL)
+        assign = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", word, re.DOTALL)
+        if flag and (secret_name(flag.group(1)) or flag.group(1) in USER_FLAGS):
+            out.append(f"{flag.group(1)}={REDACTED}")
+        elif assign and secret_name(assign.group(1)):
+            out.append(f"{assign.group(1)}={REDACTED}")
+        elif word.startswith("-u") and len(word) > 2 and not word.startswith("--"):
+            out.append(f"-u{REDACTED}")
+        elif word.startswith("-") and (secret_name(word) or word in USER_FLAGS):
+            out.append(word)
+            hide_next = True
+        else:
+            out.append(redact_text(word))
+    return out
 
 
 def redact_command(command):
-    """The command as the ledger records it: secrets replaced, and cut to COMMAND_LIMIT characters."""
-    text = command.strip()
-    for pattern, replace in REDACTIONS:
-        text = pattern.sub(replace, text)
-    return text if len(text) <= COMMAND_LIMIT else text[:COMMAND_LIMIT] + "…"
+    """The command as the ledger records it, before any cut: secrets replaced, re-quoted from its
+    shell words. UNPARSED when it does not split, so nothing unchecked is written."""
+    joined = re.sub(r"\\\r?\n", " ", command.strip())
+    try:
+        words = shlex.split(joined, posix=True)
+    except ValueError:
+        return UNPARSED
+    return shlex.join(redact_words(words))
+
+
+def ledger_command(redacted):
+    return redacted if len(redacted) <= COMMAND_LIMIT else redacted[:COMMAND_LIMIT] + "…"
 
 
 def setting_of(command, match):
@@ -484,7 +534,9 @@ def capture(event, started):
     if not urls:
         return 0
 
-    setting = setting_of(command, cfg["match"])
+    # The setting comes from the redacted command, so a secret right after the match is not logged.
+    redacted = redact_command(command)
+    setting = "unknown" if redacted == UNPARSED else setting_of(redacted, cfg["match"])
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     saved, pending, late, failed = [], [], [], []
@@ -523,7 +575,7 @@ def capture(event, started):
         if ledger_ok:
             ledger_ok = append_ledger(project_dir, cfg["ledger"], {
                 "time": now, "setting": setting, "url": url, "local_path": local,
-                "command": redact_command(command), "source": "capture-hook"})
+                "command": ledger_command(redacted), "source": "capture-hook"})
 
     parts = [f"content-ai-video: {len(urls)} result(s) from {setting}."]
     parts.extend(notes)

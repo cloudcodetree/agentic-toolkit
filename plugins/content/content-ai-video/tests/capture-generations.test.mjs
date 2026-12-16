@@ -295,38 +295,85 @@ test('fails open on malformed settings and non-JSON stdin', () => {
 
 // The ledger is a project file that is usually committed: a secret in the submit command must
 // never reach it. Fixtures are joined from parts so no secret-shaped string sits in this file.
-test('the ledger records the submit command with its secrets redacted', () => {
+const KEY = ['sk', 'live', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('-')
+const JWT = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjMifQ', 'c2lnbmF0dXJlLXZhbHVl'].join('.')
+const STRAY = ['Zq8', 'Lm2Nx7Rt5Vb9Kc3Hd6Jf1Wp4Ys0Ga'].join('')
+const HEX = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c'].join('')
+const UUID = ['3f2b8c1e', '9d4a', '4b7e', 'a1c2', 'd3e4f5a6b7c8'].join('-')
+
+/** The one ledger line written for `command`. */
+function logged(command) {
   const dir = project({ hooks: { capture: { match: MATCH } } })
-  const key = ['sk', 'live', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('-')
-  const bearer = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjMifQ', 'c2lnbmF0dXJlLXZhbHVl'].join('.')
-  const stray = ['Zq8', 'Lm2Nx7Rt5Vb9Kc3Hd6Jf1Wp4Ys0Ga'].join('')
-  const secrets = [key, bearer, 'hunter2-pass', 'qs-secret-value', 'env-secret-value', 'pw-in-url', stray]
-  const command = [
-    `GEN_API_KEY=env-secret-value ${MATCH} m1 "a red kite over hills"`,
-    `--api-key ${key}`,
-    `-H "Authorization: Bearer ${bearer}"`,
-    '--password=hunter2-pass',
-    '--callback "https://user:pw-in-url@hooks.example.test/x?token=qs-secret-value&size=2"',
-    `--extra ${stray}`,
-    '--steps 30',
-  ].join(' ')
-  const res = run(bash(command, 'url: https://cdn.example.test/x.jpg'), dir)
-  assert.equal(res.status, 0)
-  const [line] = ledger(dir)
-  for (const secret of secrets) assert.ok(!line.command.includes(secret), `the ledger holds ${secret}`)
+  try {
+    const res = run(bash(command, 'url: https://cdn.example.test/x.jpg'), dir)
+    assert.equal(res.status, 0, res.stderr)
+    const lines = ledger(dir)
+    assert.equal(lines.length, 1)
+    return lines[0]
+  } finally { rmSync(dir, { recursive: true }) }
+}
+
+function assertHidden(line, secrets) {
+  for (const secret of secrets) {
+    assert.ok(!line.command.includes(secret), `the command holds ${secret}: ${line.command}`)
+    assert.ok(!line.setting.includes(secret), `the setting holds ${secret}`)
+  }
+}
+
+test('the ledger keeps the command but replaces flag, variable, header, URL and token secrets', () => {
+  const line = logged([
+    `GEN_API_KEY=env-value-1 ${MATCH} m1 "a red kite over hills"`,
+    `--api-key ${KEY}`, `-H "Authorization: Bearer ${JWT}"`, '--password=pw-value-2',
+    '--callback "https://user:pw-in-url@hooks.example.test/x?token=qs-value-3&size=2"',
+    `--extra ${STRAY}`, '--steps 30',
+  ].join(' '))
+  assertHidden(line, [KEY, JWT, 'pw-value-2', 'qs-value-3', 'env-value-1', 'pw-in-url', STRAY])
   assert.equal(line.setting, 'm1')
-  assert.match(line.command, /gen-tool create m1 "a red kite over hills"/, 'the rest of the command is kept')
-  assert.match(line.command, /--api-key \[REDACTED\]/)
-  assert.match(line.command, /GEN_API_KEY=\[REDACTED\]/)
+  assert.match(line.command, /gen-tool create m1 'a red kite over hills'/, 'the rest of the command is kept')
+  assert.match(line.command, /--api-key '\[REDACTED\]'/)
+  assert.match(line.command, /'GEN_API_KEY=\[REDACTED\]'/)
   assert.match(line.command, /size=2/)
   assert.match(line.command, /--steps 30/)
-  rmSync(dir, { recursive: true })
+})
+
+test('a secret right after the matched words never reaches the setting field', () => {
+  const line = logged(`${MATCH} --token=${KEY} m1`)
+  assertHidden(line, [KEY])
+  assert.doesNotMatch(line.setting, /sk-/)
+  assertHidden(logged(`${MATCH} ${KEY} m1`), [KEY])
+})
+
+test('secret names match in dash, underscore and joined forms, wherever the name appears', () => {
+  const forms = {
+    '--api_key v-flag-1': 'v-flag-1', '--apikey v-flag-2': 'v-flag-2', '--access-token=v-flag-3': 'v-flag-3',
+    '--accesstoken v-flag-4': 'v-flag-4', 'ACCESS_TOKEN=v-env-1': 'v-env-1', 'genApiKey=v-env-2': 'v-env-2',
+    '"https://h.example.test/a?apiKey=v-qs-1&n=1"': 'v-qs-1', '"https://h.example.test/a?access-token=v-qs-2"': 'v-qs-2',
+    '-H "X-Api-Key: v-hdr-1"': 'v-hdr-1', '--header "Cookie: sid=v-hdr-2"': 'v-hdr-2', '-H "X-Session-Id: v-hdr-3"': 'v-hdr-3',
+    '-d \'{"api_key": "v-json-1", "steps": 4}\'': 'v-json-1', '-d \'{"accessToken":"v-json-2"}\'': 'v-json-2',
+    '-u user:v-user-1': 'v-user-1', '--user=user:v-user-2': 'v-user-2', '-uuser:v-user-3': 'v-user-3',
+    [`--seed-ref ${HEX}`]: HEX, [`--job ${UUID}`]: UUID,
+  }
+  for (const [form, secret] of Object.entries(forms)) assertHidden(logged(`${MATCH} m1 ${form}`), [secret])
+  const kept = logged(`${MATCH} m1 --keyframe-image a.png --author Pat --design wide -d '{"steps": 4}'`)
+  assert.match(kept.command, /--keyframe-image a\.png --author Pat --design wide/)
+  assert.match(kept.command, /"steps": 4/)
+})
+
+test('shell quoting and line continuations cannot hide a value', () => {
+  assertHidden(logged(`${MATCH} m1 \\\n  --api-key \\\n  ${KEY}`), [KEY])
+  assertHidden(logged(`${MATCH} m1 --api-key "abc\\"def-secret-1"`), ['def-secret-1', 'abc'])
+  assertHidden(logged(`${MATCH} m1 --api-key 'part-one'"part-two"plain-three`), ['part-one', 'part-two', 'plain-three'])
+  assertHidden(logged(`${MATCH} m1 --password=a\\ b-secret-2`), ['b-secret-2'])
+})
+
+test('a command that does not split into shell words is not logged', () => {
+  const line = logged(`${MATCH} m1 --api-key "unterminated-secret-1`)
+  assertHidden(line, ['unterminated-secret-1'])
+  assert.match(line.command, /not logged/)
+  assert.equal(line.setting, 'unknown')
 })
 
 test('a very long submit command is cut in the ledger', () => {
-  const dir = project({ hooks: { capture: { match: MATCH } } })
-  const res = run(bash(`${MATCH} m1 "${'word '.repeat(2000)}"`, 'url: https://cdn.example.test/x.jpg'), dir)
-  assert.equal(res.status, 0)
-  assert.ok(ledger(dir)[0].command.length <= 2001)
-  rmSync(dir, { recursive: true })
+  assert.ok(logged(`${MATCH} m1 "${'word '.repeat(2000)}"`).command.length <= 2001)
 })
+
