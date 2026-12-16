@@ -52,9 +52,8 @@ def fingerprint(root):
 
 def read_state(path):
     try:
-        with open(path, encoding="utf-8") as handle:
-            state = json.load(handle)
-    except (OSError, ValueError):
+        state = json.loads(guardlib.read_state(path) or "{}")
+    except ValueError:
         return {}
     return state if isinstance(state, dict) else {}
 
@@ -99,8 +98,12 @@ def body():
         return
 
     mark = fingerprint(root)
-    state_file = guardlib.state_path(root, "quality-gate.json")
-    if mark and read_state(state_file).get("passed") == mark:
+    try:
+        state_file = guardlib.state_path(root, "quality-gate.json")
+    except OSError as error:
+        guardlib.warn(HOOK, "the last pass cannot be remembered: %s" % error)
+        state_file = None
+    if mark and state_file and read_state(state_file).get("passed") == mark:
         return      # nothing changed since the last pass
 
     seconds = int(min(max(rules["timeout_seconds"], 1), MAX_SECONDS))
@@ -112,9 +115,11 @@ def body():
         guardlib.warn(HOOK, "`%s` could not start (exit %d). The stop was let through." % (command, code))
         return
     if code == 0 or (code == 5 and "pytest" in command):     # pytest exits 5 when it collects no tests
-        if mark:
-            with open(state_file, "w", encoding="utf-8") as handle:
-                json.dump({"passed": mark}, handle)
+        if mark and state_file:
+            try:
+                guardlib.replace_state(state_file, json.dumps({"passed": mark}))
+            except OSError as error:
+                guardlib.warn(HOOK, "the pass was not remembered: %s" % error)
         return
 
     tail = "\n".join(output.rstrip().split("\n")[-TAIL_LINES:])

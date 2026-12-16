@@ -44,7 +44,7 @@ claude plugin install quality-guardrails@agentic-toolkit
 5. Add one line to the project's CLAUDE.md: "When a hook blocks a call, say what was blocked and stop. Never reach the same step another way." session-context prints the same line at every session start.
 6. If you turn on `quality_gate` or `format_on_edit`, trust what they run. See [Trusting the project's commands](#trusting-the-projects-commands).
 
-State lives in `.claude/quality-guardrails-state/` in the project: the audit log and the quality gate's last pass. The folder ignores itself in git. The plugin folder is never written to.
+State lives in `.claude/quality-guardrails-state/` in the project: the audit log and the quality gate's last pass. The folder ignores itself in git. The plugin folder is never written to. No state file is written through a symlink. When `.claude` or the state folder is a symlink, the hook prints one line and writes no state. A state file that is a symlink is skipped with one line, or replaced by a plain file, never followed.
 
 ## Settings
 

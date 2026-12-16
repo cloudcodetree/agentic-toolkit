@@ -24,7 +24,6 @@ Run as a script, it prints the plan guardrails-trust shows: python3 trust.py <fo
 import hashlib
 import json
 import os
-import stat
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,8 +32,6 @@ import guardlib  # noqa: E402
 RECORD_NAME = "quality-guardrails.trust.json"
 TRUST_COMMAND = "guardrails-trust"
 LOCAL_FORMATTERS = ("biome", "prettier")
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 def record_path():
@@ -130,16 +127,9 @@ def digest(subject):
 def _record():
     """The user's trust record, read without following a symlink. {} when it is missing or unusable."""
     try:
-        fd = os.open(record_path(), os.O_RDONLY | _NOFOLLOW | _NONBLOCK)
-    except OSError:
+        data = json.loads(guardlib.read_state(record_path()) or "{}")
+    except ValueError:
         return {}
-    with os.fdopen(fd, encoding="utf-8") as handle:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return {}
-        try:
-            data = json.load(handle)
-        except ValueError:
-            return {}
     return data if isinstance(data, dict) else {}
 
 

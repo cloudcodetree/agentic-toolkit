@@ -5,7 +5,7 @@ When `audit_log.enabled` is true it appends one JSON line per tool call to
 `.claude/quality-guardrails-state/audit.jsonl` in the project: time, session, tool and
 target (the file, command, URL or pattern). The folder ignores itself in git.
 Secret-shaped strings are replaced before the line is written, and the file
-rolls over to `audit.jsonl.1` at 5 MB.
+rolls over to `audit.jsonl.1` at 5 MB. The log is never written through a symlink.
 """
 import json
 import os
@@ -46,14 +46,16 @@ def body():
         "tool": tool,
         "target": target,
     }
-    path = guardlib.state_path(root, "audit.jsonl")
     try:
-        if os.path.getsize(path) > MAX_BYTES:
-            os.replace(path, path + ".1")
-    except OSError:
-        pass
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        path = guardlib.state_path(root, "audit.jsonl")
+        try:
+            if os.lstat(path).st_size > MAX_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        guardlib.append_state(path, json.dumps(record) + "\n")
+    except OSError as error:
+        guardlib.warn(HOOK, "the audit line was not written: %s" % error)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import fnmatch
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -410,12 +411,74 @@ def listed(path, patterns, fold=True):
     return glob_match(path, blocks, fold)
 
 
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
+
 def state_path(root, name):
-    """Path of a state file under the project's `.claude/quality-guardrails-state/`, which ignores itself in git."""
-    folder = os.path.join(root, STATE_DIR)
-    os.makedirs(folder, exist_ok=True)
-    ignore = os.path.join(folder, ".gitignore")
-    if not os.path.exists(ignore):
-        with open(ignore, "w", encoding="utf-8") as handle:
-            handle.write("*\n")
+    """Path of a state file under the project's `.claude/quality-guardrails-state/`, which ignores itself in git.
+
+    A repository can commit a symlink in that place, so neither folder may be one: OSError when
+    `.claude` or the state folder is a symlink or not a folder.
+    """
+    real_root = os.path.realpath(root)
+    folder = real_root
+    for part in STATE_DIR.split(os.sep):
+        folder = os.path.join(folder, part)
+        try:
+            os.mkdir(folder)
+        except FileExistsError:
+            pass
+        if not stat.S_ISDIR(os.lstat(folder).st_mode):
+            raise OSError("%s is a symlink or not a folder, so no state is written there"
+                          % relative(folder, real_root))
+    try:
+        write_new(os.path.join(folder, ".gitignore"), "*\n")
+    except FileExistsError:
+        pass
     return os.path.join(folder, name)
+
+
+def _regular(fd, path):
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError("%s is not a regular file" % os.path.basename(path))
+    return fd
+
+
+def write_new(path, text):
+    """Create a file that must not exist yet. FileExistsError when anything, a symlink included, is there."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def append_state(path, text):
+    """Append to a state file, creating it if needed. OSError when it is a symlink or not a regular file."""
+    fd = _regular(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW | _NONBLOCK, 0o600), path)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def replace_state(path, text):
+    """Write a state file whole: a new file beside it, renamed over it, so a symlink there is replaced, not followed."""
+    temporary = "%s.%d.%s.tmp" % (path, os.getpid(), os.urandom(4).hex())
+    write_new(temporary, text)
+    try:
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def read_state(path):
+    """Text of a state file, or None when it is missing, a symlink or not a regular file."""
+    try:
+        fd = _regular(os.open(path, os.O_RDONLY | _NOFOLLOW | _NONBLOCK), path)
+    except OSError:
+        return None
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
