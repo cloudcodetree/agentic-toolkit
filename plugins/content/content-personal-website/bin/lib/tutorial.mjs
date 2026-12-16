@@ -1,9 +1,10 @@
 // site-tutorial: scaffold a lesson the same way every time. Adds a draft entry to the
 // manifest as the next part of its series and writes an MDX stub with TODO markers.
 // The writing, testing and release stay with the author.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { SLUG, findRoot, loadSettings, parseArgs, today, validDate } from './common.mjs';
+import { createFile, lexists, refuseLinks, safeWrite } from './safe-write.mjs';
 
 const USAGE = `usage: site-tutorial <slug> --series "Series name" --title "Lesson title" [options]
 
@@ -86,7 +87,7 @@ export function cli(argv) {
   const settings = loadSettings(root);
   const manifestFile = path.join(root, settings.tutorialManifest);
   const page = path.join(root, settings.tutorialsDir, `${slug}.mdx`);
-  if (existsSync(page)) return fail(`page already exists: ${path.relative(root, page)}`);
+  if (lexists(page)) return fail(`page already exists: ${path.relative(root, page)}`);
   const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : { releasedSeries: [], tutorials: [] };
   manifest.tutorials ||= [];
   manifest.releasedSeries ||= [];
@@ -102,10 +103,11 @@ export function cli(argv) {
 
   const body = stub({ title: args.title, type });
   if (args['dry-run']) { console.log(JSON.stringify(result.entry, null, 2)); console.log(body); return; }
-  mkdirSync(path.dirname(page), { recursive: true });
-  mkdirSync(path.dirname(manifestFile), { recursive: true });
-  writeFileSync(manifestFile, `${JSON.stringify(result.manifest, null, 2)}\n`);
-  writeFileSync(page, body);
+  try {
+    for (const file of [page, manifestFile]) refuseLinks(file, root);
+  } catch (e) { return fail(e.message); }
+  createFile(page, body, { root });
+  safeWrite(manifestFile, `${JSON.stringify(result.manifest, null, 2)}\n`, { root });
 
   const e = result.entry;
   console.log(`scaffolded: ${e.series}, part ${e.part}: ${e.title} (${type}, draft)`);

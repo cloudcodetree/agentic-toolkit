@@ -8,7 +8,7 @@
 // The prepared folder is treated as data from elsewhere. Only ids of existing
 // posts, regular files, bounded JPEGs and sizes that match the manifest pass.
 // The destination URL is built here, never read from the folder.
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +33,16 @@ export function verify(dir, manifest, posts) {
     if (!validJpeg(bytes)) throw new Error(`${entry.id}.jpg is not a JPEG`);
     return { id: entry.id, key: `${entry.id}.jpg`, bytes };
   });
+}
+
+/** Rewrites the post index. Refuses a symlink there, existing or dangling, and O_NOFOLLOW closes
+ *  the gap between the check and the open. */
+export function saveIndex(file, posts) {
+  let stat;
+  try { stat = lstatSync(file); } catch { /* missing: refused by the open below */ }
+  if (stat?.isSymbolicLink()) throw new Error(`${file} is a symlink. Refusing to write through it`);
+  const fd = openSync(file, constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0));
+  try { writeFileSync(fd, `${JSON.stringify(posts, null, 2)}\n`); } finally { closeSync(fd); }
 }
 
 export async function upload(items, { bucket, accountId, token, fetchImpl = fetch }) {
@@ -63,7 +73,7 @@ async function main() {
   await upload(items, { bucket, accountId, token });
   // Objects are immutable per key. Re-uploading under the same key needs a cache purge to show.
   for (const item of items) posts.find((p) => p.id === item.id).image = `${base}/${item.key}`;
-  writeFileSync(indexFile, `${JSON.stringify(posts, null, 2)}\n`);
+  saveIndex(indexFile, posts);
   console.log(`uploaded ${items.length} images; index updated. Run pnpm run check, then commit content/posts/index.json`);
 }
 

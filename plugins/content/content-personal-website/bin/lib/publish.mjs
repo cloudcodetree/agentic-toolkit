@@ -1,13 +1,14 @@
 // site-publish: turn Markdown drafts into published posts through one path.
 // Strips frontmatter, derives metadata, writes <postsDir>/<id>.md, puts the entry in the
 // index newest first, then runs the project's checks and generators. Rolls back on failure.
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   POST_ID, deriveExcerpt, findRoot, loadSettings, loadSiteConfig, parseArgs, parseFrontmatter,
   readTime, regenerate, runProjectScripts, slugify, today, validDate,
 } from './common.mjs';
+import { refuseLinks, safeWrite } from './safe-write.mjs';
 
 const USAGE = `usage: site-publish <draft.md>... [options]
        site-publish --intake <folder> [options]
@@ -35,8 +36,9 @@ export function readIndex(file) {
   return Array.isArray(data) ? { list: data, wrapped: false } : { list: data.posts || [], wrapped: true };
 }
 
-export const writeIndex = (file, list, wrapped) =>
-  writeFileSync(file, `${JSON.stringify(wrapped ? { posts: list } : list, null, 2)}\n`);
+/** Writes the post index. With `root`, no folder between it and the file may be a link. */
+export const writeIndex = (file, list, wrapped, root) =>
+  safeWrite(file, `${JSON.stringify(wrapped ? { posts: list } : list, null, 2)}\n`, { root });
 
 /** Tags from the vocabulary, or else from tags already in use, whose words appear in the post. */
 export function inferTags(text, vocabulary, used) {
@@ -148,14 +150,17 @@ export function cli(argv) {
     const file = path.join(p.dir, `${r.entry.id}.md`);
     return { file, text: existsSync(file) ? readFileSync(file) : null };
   });
-  mkdirSync(p.dir, { recursive: true });
-  for (const r of results) writeFileSync(path.join(p.dir, `${r.entry.id}.md`), r.body);
-  writeIndex(p.index, list, index.wrapped);
+  // Every path is checked before the first write, so a refusal leaves the project as it was.
+  try {
+    for (const file of [p.index, ...priorBodies.map((b) => b.file)]) refuseLinks(file, root);
+  } catch (e) { console.error(`not published: ${e.message}`); process.exitCode = 1; return; }
+  for (const r of results) safeWrite(path.join(p.dir, `${r.entry.id}.md`), r.body, { root });
+  writeIndex(p.index, list, index.wrapped, root);
 
   const failure = args['no-checks'] ? null : runProjectScripts(root, settings.afterPublish);
   if (failure) {
-    if (before) writeFileSync(p.index, before); else rmSync(p.index, { force: true });
-    for (const b of priorBodies) { if (b.text) writeFileSync(b.file, b.text); else rmSync(b.file, { force: true }); }
+    if (before) safeWrite(p.index, before, { root }); else rmSync(p.index, { force: true });
+    for (const b of priorBodies) { if (b.text) safeWrite(b.file, b.text, { root }); else rmSync(b.file, { force: true }); }
     regenerate(root, settings.afterPublish);
     console.error(`not published: ${failure.script} failed, so every change was rolled back.\n${failure.output}`);
     process.exitCode = 1;

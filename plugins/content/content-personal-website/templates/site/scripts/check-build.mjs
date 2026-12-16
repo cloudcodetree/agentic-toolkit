@@ -5,9 +5,10 @@
 //   node scripts/check-build.mjs --expect production [--out out]
 //   node scripts/check-build.mjs --expect preview [--out out]
 //   node scripts/check-build.mjs --mark-preview [--out out]   add a noindex header rule to out/_headers
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isMain, isTutorialPublic, projectRoot, readProjects, readTutorialManifest } from './lib/site.mjs';
+import { writeFileSafe } from './lib/write.mjs';
 
 const NOINDEX_HEADER = 'X-Robots-Tag: noindex, nofollow';
 
@@ -34,11 +35,12 @@ export function leakedDrafts(root, outDir) {
   return leaks;
 }
 
-export function markPreview(outDir) {
+/** Adds the noindex rule to <outDir>/_headers. Nothing between `root` and the file may be a link. */
+export function markPreview(outDir, root = outDir) {
   const file = path.join(outDir, '_headers');
   const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
   if (current.includes(NOINDEX_HEADER)) return 'already present';
-  writeFileSync(file, `${current.trimEnd()}\n\n# preview build only: never index this origin\n/*\n  ${NOINDEX_HEADER}\n`);
+  writeFileSafe(file, `${current.trimEnd()}\n\n# preview build only: never index this origin\n/*\n  ${NOINDEX_HEADER}\n`, root);
   return 'added';
 }
 
@@ -50,7 +52,8 @@ function main() {
   if (!existsSync(path.join(outDir, 'index.html'))) { console.error(`build check failed: ${path.relative(root, outDir)}/index.html is missing; build first`); process.exit(1); }
 
   if (args.includes('--mark-preview')) {
-    console.log(`preview noindex rule ${markPreview(outDir)} in ${path.relative(root, outDir)}/_headers`);
+    const inside = !path.relative(root, outDir).startsWith('..') && !path.isAbsolute(path.relative(root, outDir));
+    console.log(`preview noindex rule ${markPreview(outDir, inside ? root : outDir)} in ${path.relative(root, outDir)}/_headers`);
     return;
   }
   const want = args[args.indexOf('--expect') + 1];
