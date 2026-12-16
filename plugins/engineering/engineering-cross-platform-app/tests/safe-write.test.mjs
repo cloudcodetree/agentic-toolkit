@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from 'node:path';
 import { STAMP, writeStamp } from '../bin/lib/env.mjs';
 import { writeExtraction } from '../bin/lib/i18n.mjs';
+import { refuseRedirect } from '../bin/lib/package.mjs';
 import { createFile, linkOnPath, safeWrite } from '../bin/lib/safe-write.mjs';
 import { copyTemplate, TEMPLATE } from '../skills/set-up-cross-platform-app/scripts/copy-template.mjs';
 import { project, runBin, scratch } from './helpers.mjs';
@@ -88,6 +89,17 @@ test('xplat-package fill --out refuses a symlinked parent folder, inside the pro
   const plain = runBin('xplat-package', ['fill', 'in.txt', '--version', '2.0.0', '--out', join(root, '..', 'plain.txt')], { cwd: root });
   assert.equal(plain.status, 0, plain.stderr);
   assert.equal(readFileSync(join(root, '..', 'plain.txt'), 'utf8'), '2.0.0');
+});
+
+test('fill --out refuses a root-owned link that is not one of the system links', () => {
+  const stub = (linkAt) => {
+    const realpathSync = (p) => p;
+    realpathSync.native = (p) => (p === '/tmp' ? '/private/tmp' : p);
+    return { lstatSync: (p) => ({ isSymbolicLink: () => p === linkAt, uid: 0 }), realpathSync };
+  };
+  assert.throws(() => refuseRedirect('/opt/linked/out.txt', stub('/opt/linked')), /symlink/);
+  if (process.platform === 'darwin') assert.doesNotThrow(() => refuseRedirect('/tmp/out.txt', stub('/tmp')));
+  else assert.throws(() => refuseRedirect('/tmp/out.txt', stub('/tmp')), /symlink/);
 });
 
 test('writeStamp refuses a dangling symlink at the stamp', () => {

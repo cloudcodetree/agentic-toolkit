@@ -1,14 +1,14 @@
 // Desktop packages: fill a packaging template with an environment's identity, and check a Linux
 // package folder or a macOS app bundle before it is signed, notarized or uploaded.
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { machoArchs, readElf } from './binary.mjs';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
 import { identity, loadTable } from './env.mjs';
 import { readPlist } from './plist.mjs';
-import { createFile, lexists } from './safe-write.mjs';
+import { createFile, lexists, realDir } from './safe-write.mjs';
 
 // What each value may hold: these land inside XML, shell strings and installer scripts.
 const SHAPES = {
@@ -84,22 +84,10 @@ const inside = (base, path) => {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-/** Throws when an output outside the project goes through a symlink. The realpath of the nearest
- *  existing folder must match its resolved path, except through links the system owns (uid 0,
- *  such as /var or /tmp on macOS): a cloned repository or another user cannot plant those. */
-export function refuseRedirect(full) {
-  let near = dirname(full);
-  while (!lexists(near)) near = dirname(near);
-  let real;
-  try { real = realpathSync(near); } catch { throw new Error(`${full} goes through the dangling symlink ${near}: write to the real folder`); }
-  if (real === near) return;
-  let at = parse(near).root;
-  for (const part of relative(at, near).split(sep).filter(Boolean)) {
-    at = join(at, part);
-    const stat = lstatSync(at);
-    if (!stat.isSymbolicLink() || stat.uid === 0) continue;
-    throw new Error(`${full} goes through the symlink ${at}: write to the real folder`);
-  }
+/** Throws when an output outside the project goes through a symlink. Only the system's own
+ *  links (SYSTEM_LINKS in safe-write.mjs, such as /var and /tmp on macOS) may be on the way. */
+export function refuseRedirect(full, fsx) {
+  realDir(dirname(full), fsx);
 }
 
 /** Writes `--out` as a new file: no link is followed, inside the project or outside it. */

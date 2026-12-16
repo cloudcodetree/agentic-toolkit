@@ -20,7 +20,8 @@ export function linkOnPath(file, root) {
   }
   const base = path.resolve(root);
   const rel = path.relative(base, full);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`${file} is outside ${root}`);
+  if (rel === '') return null;
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`${file} is outside ${root}`);
   let at = base;
   for (const part of rel.split(path.sep)) {
     at = path.join(at, part);
@@ -31,9 +32,64 @@ export function linkOnPath(file, root) {
   return null;
 }
 
-function refuseLinks(file, root) {
+/** Throws when `file`, or a folder between `root` and it, is a symlink. */
+export function refuseLinks(file, root) {
   const link = linkOnPath(file, root);
   if (link) throw new Error(`${link} is a symlink. Refusing to write through it. Remove the link and run again.`);
+}
+
+/** True when `file` is `base` or below it. */
+export function isInside(base, file) {
+  const rel = path.relative(path.resolve(base), path.resolve(file));
+  return rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel));
+}
+
+// The operating system's own links, which a path may pass through: each with the only target it
+// may have. Every other symlink on a path is refused, whoever owns it.
+export const SYSTEM_LINKS = process.platform === 'darwin'
+  ? { '/var': '/private/var', '/tmp': '/private/tmp', '/etc': '/private/etc' }
+  : {};
+
+/** `dir` as a real path. Throws when a symlink other than one in SYSTEM_LINKS is on the way to it.
+ *  The part of `dir` that does not exist yet is kept as written. `fsx` is for tests. */
+export function realDir(dir, fsx = fs) {
+  const full = path.resolve(dir);
+  let at = path.parse(full).root;
+  let found = at;
+  const parts = path.relative(at, full).split(path.sep).filter(Boolean);
+  let i = 0;
+  for (; i < parts.length; i++) {
+    at = path.join(at, parts[i]);
+    let stat;
+    try { stat = fsx.lstatSync(at); } catch { break; }
+    if (stat.isSymbolicLink()) {
+      const allowed = SYSTEM_LINKS[at];
+      if (!allowed || fsx.realpathSync.native(at) !== allowed) throw new Error(`${at} is a symlink on the way to ${full}. Refusing to follow it. Use the real folder.`);
+    }
+    found = at;
+  }
+  // realpath.native gives the name as stored on disk, so a case alias resolves to one path.
+  return path.join(fsx.realpathSync.native(found), ...parts.slice(i));
+}
+
+/** `file` with every link resolved: the deepest existing ancestor's real path, as stored on disk,
+ *  then the rest as written; null when that ancestor is a dangling link. Use it to compare places. */
+export function realOf(file) {
+  let near = path.resolve(file);
+  while (!lexists(near) && path.dirname(near) !== near) near = path.dirname(near);
+  try { return path.join(fs.realpathSync.native(near), path.relative(near, path.resolve(file))); } catch { return null; }
+}
+
+/** Where a run folder is written: { dir, root }. Inside the project, `root` is the project and every
+ *  folder below it is checked at each write. Outside it, `dir` is made a real path once, with no
+ *  link on the way, and `root` is the deepest part of it that exists: never `dir` itself while
+ *  `dir` is yet to be made. Use the returned `dir` for every later write and delete. */
+export function trustedPlace(project, dir) {
+  if (isInside(project, dir)) return { dir: path.resolve(dir), root: path.resolve(project) };
+  const real = realDir(dir);
+  let root = real;
+  while (!lexists(root)) root = path.dirname(root);
+  return { dir: real, root };
 }
 
 /** Creates a new file, and its folder. Fails on any existing path, a dangling symlink included. */
