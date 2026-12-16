@@ -66,28 +66,44 @@ function runBlock(job, step) {
   return body.join('\n');
 }
 
-test('ci workflow: the install refuses a .npmrc that picks what npm runs, and names git itself', () => {
-  const script = runBlock(jobsOf('ci-gates.yml').checks, 'Install, running no install scripts');
-  const log = path.join(tempDir(), 'npm-args');
-  const bin = standIns({ npm: `echo "$@" > ${log}` });
-  const install = (npmrc) => {
+test('ci workflow: the install uses the base commit\'s .npmrc, never the pull request\'s, and names every program', () => {
+  // A text filter on the pull request's .npmrc can be dodged by quoting, escapes or ${} forms, so
+  // the file is replaced: npm reads the base commit's copy, or none when the base has none.
+  const job = jobsOf('ci-gates.yml').checks;
+  const decide = runBlock(job, 'Decide from the base commit, before any pull request code runs');
+  assert.match(decide, /cp rules\/\.npmrc "\$RUNNER_TEMP\/base\.npmrc"/, 'the base copy is kept before the base folder goes');
+  assert.match(job, /sparse-checkout: \|\n(\s+\S+\n)*?\s+\/\.npmrc\n/, 'the base checkout includes the root .npmrc');
+  const script = runBlock(job, 'Install, running no install scripts');
+  const log = path.join(tempDir(), 'npm-log');
+  const bin = standIns({ npm: `{ echo "args: $*"; if [ -e .npmrc ]; then echo "npmrc:"; cat .npmrc; else echo "npmrc: none"; fi; } > ${log}` });
+  const install = (prNpmrc, baseNpmrc, { link } = {}) => {
     const dir = tempDir();
+    const temp = tempDir();
     writeFileSync(path.join(dir, 'package-lock.json'), '{}\n');
-    if (npmrc !== null) writeFileSync(path.join(dir, '.npmrc'), npmrc);
-    return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` }, encoding: 'utf8' });
-  };
-  for (const bad of ['script-shell=/tmp/x\n', 'registry=https://registry.example.com/\n  GIT = ./evil\n', 'node_options=--require ./x.js\n', '"git"=./evil\n']) {
-    const r = install(bad);
-    assert.equal(r.status, 1, `${bad}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stdout, /refused: \.npmrc sets git, script-shell or node-options/);
-  }
-  assert.ok(!existsSync(log), 'npm never ran for a refused .npmrc');
-  for (const fine of [null, 'registry=https://registry.example.com/\n']) {
-    const r = install(fine);
+    if (link) symlinkSync(link, path.join(dir, '.npmrc'));
+    else if (prNpmrc !== null) writeFileSync(path.join(dir, '.npmrc'), prNpmrc);
+    if (baseNpmrc !== null) writeFileSync(path.join(temp, 'base.npmrc'), baseNpmrc);
+    const r = spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, RUNNER_TEMP: temp, PATH: `${bin}${path.delimiter}${process.env.PATH}` }, encoding: 'utf8' });
     assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-    const args = readFileSync(log, 'utf8');
-    assert.match(args, /^ci --ignore-scripts .*--git=\/\S*git$/m);
+    return readFileSync(log, 'utf8');
+  };
+  const forms = ['script-shell=/tmp/x\n', '  GIT = ./evil\n', 'node_options=--require ./x.js\n', '"git"=./evil\n', 'g\\it=./evil\n', 'script-shell=${HOME}/x\n'];
+  for (const form of forms) {
+    const base = install(form, 'registry=https://registry.example.com/\n');
+    assert.match(base, /^npmrc:\nregistry=https:\/\/registry\.example\.com\/\n$/m, `${form}: the base copy is what npm reads`);
+    assert.ok(!/evil|\/tmp\/x|x\.js|HOME/.test(base), base);
+    const none = install(form, null);
+    assert.match(none, /^npmrc: none$/m, `${form}: with no base copy, npm reads no project .npmrc`);
   }
+  const outside = path.join(tempDir(), 'outside');
+  writeFileSync(outside, 'keep\n');
+  install(null, 'registry=https://registry.example.com/\n', { link: outside });
+  assert.equal(readFileSync(outside, 'utf8'), 'keep\n', 'a .npmrc link is removed, never written through');
+  const args = install(null, null);
+  assert.match(args, /^args: ci --ignore-scripts /m);
+  assert.match(args, / --git=\/\S*git( |$)/m);
+  assert.match(args, / --node-options= /);
+  assert.match(args, / --script-shell=\/bin\/sh( |$)/m);
 });
 
 const scan = (dir, ...args) => run('gate-scan', args, { cwd: dir });

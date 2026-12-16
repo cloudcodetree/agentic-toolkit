@@ -105,6 +105,7 @@ jobs:
           sparse-checkout: |
             tools/ci-gates
             .claude/quality-ci-gates.json
+            /.npmrc
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -125,16 +126,18 @@ jobs:
             echo "from=pr" >> "$GITHUB_OUTPUT"
             echo "allow_empty=0" >> "$GITHUB_OUTPUT"
           fi
+          # npm reads the base commit's .npmrc, never the pull request's.
+          rm -f "$RUNNER_TEMP/base.npmrc"
+          if [ -f rules/.npmrc ]; then cp rules/.npmrc "$RUNNER_TEMP/base.npmrc"; fi
           rm -rf rules
-      # A pull request's .npmrc could name the programs npm runs even with scripts off: refuse it.
+      # A .npmrc can name the programs npm runs even with scripts off, so the pull request's copy is
+      # replaced by the base commit's, or removed when the base has none, and each program is named.
       - name: Install, running no install scripts
         run: |
           [ -f package-lock.json ] || exit 0
-          if [ -f .npmrc ] && grep -Eiq "^[[:space:]]*[\"']?(git|script[-_]shell|node[-_]options)[\"']?[[:space:]]*=" .npmrc; then
-            echo "refused: .npmrc sets git, script-shell or node-options, which choose the programs npm runs. Remove that line from .npmrc."
-            exit 1
-          fi
-          npm ci --ignore-scripts --no-audit --no-fund --git="$(command -v git)"
+          rm -f .npmrc
+          if [ -f "$RUNNER_TEMP/base.npmrc" ]; then cp "$RUNNER_TEMP/base.npmrc" .npmrc; fi
+          npm ci --ignore-scripts --no-audit --no-fund --git="$(command -v git)" --node-options= --script-shell=/bin/sh
       - name: Clear the base copy's folder
         working-directory: ${{ github.workspace }}
         run: rm -rf "$GITHUB_WORKSPACE/rules"
