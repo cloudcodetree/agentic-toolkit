@@ -2,8 +2,8 @@
 // <run>/<scenario>/<size>/ as result.json, check-NN.png screenshots, a video and a trace. A run
 // that finishes exits 0 whatever the app did. What the app did is data in result.json, read later
 // by the findings, the judge and the report. Only a broken runner exits non-zero.
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { behindWanted, newContextWithId, newPageBehind } from './behind.mjs';
 import { loadConfig, targetOrigins } from './config.mjs';
@@ -210,6 +210,21 @@ export async function record(browser, { scenario, size }, ctx) {
   return result;
 }
 
+/** Makes the run folder `place.dir` ready: emptied unless `keep`. The last folder is made without
+ *  `recursive`, so a path that appears between the removal and the creation fails with EEXIST.
+ *  Then it must be a real folder, owned by this user, before anything is recorded in it. */
+export function prepareOut(place, keep) {
+  if (resolve(place.root) === resolve(place.dir)) throw new Error(`the trusted root of ${place.dir} must be a strict ancestor of it`);
+  refuseLinks(place.dir, place.root);
+  if (!keep) rmSync(place.dir, { recursive: true, force: true });
+  refuseLinks(dirname(place.dir), place.root);
+  mkdirSync(dirname(place.dir), { recursive: true });
+  try { mkdirSync(place.dir); } catch (error) { if (!(keep && error.code === 'EEXIST')) throw error; }
+  const stat = lstatSync(place.dir);
+  const mine = typeof process.getuid !== 'function' || stat.uid === process.getuid();
+  if (stat.isSymbolicLink() || !stat.isDirectory() || !mine) throw new Error(`${place.dir} is not a real folder owned by you. Refusing to record into it`);
+}
+
 /** The project's stand-in module: { hosts, answer }, or null when it names none. */
 export async function loadStandin(config) {
   if (!config.standin) return null;
@@ -243,9 +258,7 @@ export async function main(argv, env = process.env) {
   const standin = await loadStandin(config);
   const initScripts = config.initScripts.map(path => config.inE2e(path));
   for (const path of initScripts) if (!existsSync(path)) throw new Error(`the init script ${relative(config.root, path)} does not exist`);
-  refuseLinks(out.dir, out.root);
-  if (!argv.includes('--keep')) rmSync(out.dir, { recursive: true, force: true });
-  mkdirSync(out.dir, { recursive: true });
+  prepareOut(out, argv.includes('--keep'));
 
   let server = null, baseURL = target.baseURL;
   if (target.serve) {

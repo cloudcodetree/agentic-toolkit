@@ -82,13 +82,14 @@ export function realOf(file) {
 
 /** Where a run folder is written: { dir, root }. Inside the project, `root` is the project and every
  *  folder below it is checked at each write. Outside it, `dir` is made a real path once, with no
- *  link on the way, and `root` is the deepest part of it that exists: never `dir` itself while
- *  `dir` is yet to be made. Use the returned `dir` for every later write and delete. */
+ *  link on the way, and `root` is the deepest strict ancestor of it that exists, never `dir`
+ *  itself. Use the returned `dir` for every later write and delete. */
 export function trustedPlace(project, dir) {
   if (isInside(project, dir)) return { dir: path.resolve(dir), root: path.resolve(project) };
   const real = realDir(dir);
-  let root = real;
-  while (!lexists(root)) root = path.dirname(root);
+  // Start above `real`, so the root is always a strict ancestor and `real` itself is checked.
+  let root = path.dirname(real);
+  while (!lexists(root) && path.dirname(root) !== root) root = path.dirname(root);
   return { dir: real, root };
 }
 

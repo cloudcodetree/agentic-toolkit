@@ -2,13 +2,13 @@
 // plants a link that points outside the project and checks the outside file is never touched.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { judge } from '../bin/lib/judge.mjs';
 import { dropMedia } from '../bin/lib/report.mjs';
 import { resultDirs } from '../bin/lib/run-dir.mjs';
-import { record } from '../bin/lib/runner.mjs';
+import { prepareOut, record } from '../bin/lib/runner.mjs';
 import { loadConfig } from '../bin/lib/config.mjs';
 import { createFile, linkOnPath, realDir, safeWrite, trustedPlace } from '../bin/lib/safe-write.mjs';
 import { apply, plan } from '../skills/set-up-e2e/scripts/copy-templates.mjs';
@@ -117,6 +117,29 @@ test('trustedPlace: the project is the root inside it; outside, the real existin
   symlinkSync(outside, join(project, '..', 'linked-out'));
   assert.throws(() => trustedPlace(project, join(project, '..', 'linked-out')), /symlink/);
   assert.throws(() => trustedPlace(project, join(project, '..', 'linked-out', 'run')), /symlink/);
+});
+
+test('an outside folder that exists still gets a strict ancestor as its root', () => {
+  const { project, outside } = scene();
+  const place = trustedPlace(project, outside);
+  assert.equal(place.dir, realpathSync.native(outside));
+  assert.equal(place.root, realpathSync.native(join(outside, '..')));
+});
+
+test('prepareOut makes a fresh real folder, and refuses one swapped for a link', () => {
+  const { project, outside } = scene();
+  const place = { dir: join(project, 'e2e/out/run'), root: project };
+  prepareOut(place, false);
+  assert.ok(existsSync(place.dir));
+  writeFileSync(join(place.dir, 'old.txt'), 'x');
+  prepareOut(place, true);
+  assert.ok(existsSync(join(place.dir, 'old.txt')), '--keep keeps the folder');
+  prepareOut(place, false);
+  assert.deepEqual(readdirSync(place.dir), [], 'without --keep it is emptied and made again');
+  rmSync(place.dir, { recursive: true });
+  symlinkSync(outside, place.dir);
+  assert.throws(() => prepareOut(place, true), /symlink|real folder/);
+  assert.throws(() => prepareOut({ dir: outside, root: outside }, true), /strict|ancestor/);
 });
 
 test('realDir refuses a root-owned link that is not one of the system links', () => {
