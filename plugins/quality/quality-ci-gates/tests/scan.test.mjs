@@ -203,6 +203,35 @@ test('content: a denylist line is one whole regex, an alternation included; a fi
   assert.ok(!/bluebird|nightjar/i.test(r.out), 'no half of a line is ever printed as a label');
 });
 
+test('content: a denylist line that starts with re: is the regex after the prefix', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 're: blue(bird|jay)\n');
+  put(dir, 'a.txt', 'the bluejay port\nre: bluebird\nclean\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: denylist entry \(line 1\)/);
+  assert.match(r.out, /a\.txt:2: denylist entry \(line 1\)/);
+  assert.ok(!/a\.txt:3/.test(r.out), r.out);
+  assert.ok(!/blue/.test(r.out), r.out);
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 're:   \n');
+  const empty = scan(dir, '--staged', '--only', 'content');
+  assert.equal(empty.code, 2, 'a prefix with nothing after it is refused');
+  assert.match(empty.out, /terms\.txt line 1 matches an empty line/);
+});
+
+test('content: a denylist line that starts with text: is that text, its regex characters taken literally', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 'text: c++ (beta)\n');
+  put(dir, 'a.txt', 'built with C++ (Beta) today\ncc (beta)\nc+ beta\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: denylist entry \(line 1\)/);
+  assert.ok(!/a\.txt:[23]/.test(r.out), 'only the literal text matches');
+  assert.ok(!/beta/i.test(r.out), r.out);
+});
+
 test('content: a CRLF denylist matches like an LF one', () => {
   const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
   writeFileSync(path.join(dir, '..', 'terms.txt'), 'bluebird\r\n  nightjar  \r\n');

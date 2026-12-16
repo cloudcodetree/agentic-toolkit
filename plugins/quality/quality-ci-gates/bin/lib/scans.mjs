@@ -59,15 +59,20 @@ export function denylistText(repo, file) {
   return existsSync(at) ? readFileSync(at, 'utf8') : '';
 }
 
-/** The denylist outside the repository: one regex a line, trimmed, matched whatever the case. `#`
- *  starts a comment line. A line is one whole pattern, a `|` in it included, and a finding names it
- *  by line number only: no part of a line is ever printed. A line that is not a valid pattern, or
- *  that matches an empty line and so would match every line, stops the scan. */
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The denylist outside the repository: one entry a line, trimmed, matched whatever the case. `#`
+ *  starts a comment line. `re:<pattern>` is the regex after the prefix, `text:<text>` is that text
+ *  taken literally, and a line with no prefix is one whole regex, a `|` in it included. A finding
+ *  names the line by number only: no part of a line is ever printed. A line that is not a valid
+ *  pattern, or that matches an empty line and so would match every line, stops the scan. */
 function denylist(repo, file) {
   const rules = [];
   denylistText(repo, file).split(/\r?\n/).forEach((l, i) => {
-    const pattern = l.trim();
-    if (!pattern || pattern.startsWith('#')) return;
+    const line = l.trim();
+    if (!line || line.startsWith('#')) return;
+    const pattern = line.startsWith('re:') ? line.slice(3).trim()
+      : line.startsWith('text:') ? escapeRe(line.slice(5).trim()) : line;
     let re;
     try { re = new RegExp(pattern, 'i'); } catch { throw new Error(`${file} line ${i + 1} is not a valid pattern`); }
     if (re.test('')) throw new Error(`${file} line ${i + 1} matches an empty line, so it would match every line`);
