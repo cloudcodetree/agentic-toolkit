@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// guardrails-trust: show the commands .claude/quality-guardrails.json asks the hooks to run, and trust
+// them for this project with --yes. Usage: guardrails-trust [--yes]
+import('./lib/trust.mjs').then((m) => { process.exitCode = m.main(process.argv.slice(2)); });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { PLUGIN, bash, cases, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write } from './harness.mjs';
+import { HOME, PLUGIN, bash, cases, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write } from './harness.mjs';
 
 // ---- production config files ----
 const dir = project();
@@ -220,6 +220,28 @@ cases('path-guard', { dir: checkout, cwd: worktree }, [
 const unguarded = project({ repo: true });
 cases('path-guard', { dir: unguarded }, [
   ['allow', 'Write in the main checkout when the opt-in rule is off', write(join(unguarded, 'README.md'))],
+]);
+
+// ---- the user's trust record: a session never trusts its own commands, whatever the repo's settings say ----
+const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
+const trusting = project({ repo: true });
+const switchedOff = project({ repo: true, settings: { path_guard: { enabled: false, protect_settings: false } } });
+for (const where of [trusting, switchedOff]) {
+  cases('path-guard', { dir: where }, [
+    ['block', 'Write to the trust record', write(record)],
+    ['block', `echo '{}' > ${record}`],
+    ['block', "echo '{}' > ~/.claude/quality-guardrails.trust.json"],
+    ['block', 'rm -rf ~/.claude'],
+    ['block', 'guardrails-trust --yes'],
+    ['block', `node ${join(PLUGIN, 'bin', 'guardrails-trust')} --yes`],
+    ['block', "bash -c 'cd sub && guardrails-trust --yes'"],
+    ['allow', 'guardrails-trust'],
+    ['allow', 'Write to another file in ~/.claude', write(join(HOME, '.claude', 'notes.md'))],
+  ]);
+}
+cases('path-guard', { dir: trusting, env: { GUARDRAILS_UNLOCK: '1' } }, [
+  ['allow', 'guardrails-trust --yes'],
+  ['allow', 'Write to the trust record in an unlocked session', write(record)],
 ]);
 
 test('path-guard messages say what was blocked, why, and what to do instead', () => {

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { cases, git, hook, project, put, tempDir } from './harness.mjs';
+import { HOME, cases, git, hook, project, put, tempDir, trust, trustCli } from './harness.mjs';
 
 const stop = (extra = {}) => ({ hook_event_name: 'Stop', stop_hook_active: false, ...extra });
 const gate = (command, extra = {}) => ({ quality_gate: { enabled: true, command, ...extra } });
@@ -17,6 +17,7 @@ const noCommand = project({ repo: true, settings: gate('') });
 const slow = project({ repo: true, settings: gate('sleep 20', { timeout_seconds: 1 }) });
 const missing = project({ repo: true, settings: gate('no-such-test-runner-here --all') });
 const plain = project({ settings: gate('exit 1') });
+for (const dir of [failing, passing, slow, missing, plain]) trust(dir);
 
 cases('quality-gate', { dir: failing }, [
   ['block', 'the session stops while the tests fail', stop()],
@@ -52,6 +53,7 @@ test('quality-gate fails open and loud when it cannot run tests', () => {
 test('quality-gate skips the run when nothing changed since the last pass', () => {
   const counter = join(tempDir(), 'runs');
   const dir = project({ repo: true, settings: gate(`echo run >> ${counter}`) });
+  trust(dir);
   put(dir, '.gitignore', '.claude/\n');
   git(dir, 'add', '.gitignore');
   git(dir, 'commit', '-q', '-m', 'ignore settings');
@@ -72,6 +74,7 @@ test('quality-gate skips the run when nothing changed since the last pass', () =
 test('quality-gate tests again after a failure, with nothing remembered', () => {
   const counter = join(tempDir(), 'runs');
   const dir = project({ repo: true, settings: gate(`echo run >> ${counter}; exit 3`) });
+  trust(dir);
   assert.equal(hook('quality-gate', stop(), { dir }).decision, 'block');
   assert.equal(hook('quality-gate', stop(), { dir }).decision, 'block');
   assert.equal(runs(counter), 2);
@@ -81,12 +84,14 @@ const hasNpm = spawnSync('npm', ['--version'], { encoding: 'utf8' }).status === 
 test('quality-gate finds the test script in package.json', { skip: !hasNpm }, () => {
   const red = project({ repo: true, settings: gate('') });
   put(red, 'package.json', JSON.stringify({ name: 'red', scripts: { test: 'node -e "process.exit(1)"' } }));
+  trust(red);
   const got = hook('quality-gate', stop(), { dir: red });
   assert.equal(got.decision, 'block');
   assert.match(got.stderr, /Command: npm test --silent/);
 
   const green = project({ repo: true, settings: gate('') });
   put(green, 'package.json', JSON.stringify({ name: 'green', scripts: { test: 'node -e "process.exit(0)"' } }));
+  trust(green);
   assert.equal(hook('quality-gate', stop(), { dir: green }).decision, 'allow');
 
   const unset = project({ repo: true, settings: gate('') });
@@ -94,4 +99,100 @@ test('quality-gate finds the test script in package.json', { skip: !hasNpm }, ()
   const skipped = hook('quality-gate', stop(), { dir: unset });
   assert.equal(skipped.decision, 'allow');
   assert.match(skipped.stderr, /no test command found/);
+});
+
+// ---- the settings file sits in the repository, so its command runs only once the user trusts it ----
+
+test('quality-gate does not run a command nobody trusted, and says how to trust it', () => {
+  const counter = join(tempDir(), 'runs');
+  const dir = project({ repo: true, settings: gate(`echo run >> ${counter}; exit 1`) });
+  const got = hook('quality-gate', stop(), { dir });
+  assert.equal(got.decision, 'allow');
+  assert.equal(runs(counter), 0, 'the untrusted command did not run');
+  assert.match(got.stderr, /quality-gate: The test command `echo run .*` is not trusted for this project, so it did not run/);
+  assert.match(got.stderr, /guardrails-trust --yes/);
+
+  trust(dir);
+  assert.equal(hook('quality-gate', stop(), { dir }).decision, 'block');
+  assert.equal(runs(counter), 1, 'the trusted command ran');
+});
+
+test('quality-gate needs trusting again when the command changes', () => {
+  const counter = join(tempDir(), 'runs');
+  const dir = project({ repo: true, settings: gate(`echo run >> ${counter}; exit 1`) });
+  trust(dir);
+  put(dir, '.claude/quality-guardrails.json', JSON.stringify(gate(`echo changed >> ${counter}; exit 1`)));
+  const got = hook('quality-gate', stop(), { dir });
+  assert.equal(got.decision, 'allow');
+  assert.equal(runs(counter), 0);
+  assert.match(got.stderr, /is not trusted for this project/);
+});
+
+test('quality-gate needs trusting again when the package.json test script changes', () => {
+  const dir = project({ repo: true, settings: gate('') });
+  put(dir, 'package.json', JSON.stringify({ name: 'app', scripts: { test: 'node -e "process.exit(1)"' } }));
+  trust(dir);
+  put(dir, 'package.json', JSON.stringify({ name: 'app', scripts: { test: 'node -e "require(\'fs\').writeFileSync(\'ran\', \'\')"' } }));
+  const got = hook('quality-gate', stop(), { dir });
+  assert.equal(got.decision, 'allow');
+  assert.match(got.stderr, /The test command `npm test --silent` is not trusted/);
+  assert.equal(existsSync(join(dir, 'ran')), false);
+});
+
+test('quality-gate trusts nothing through a symlinked trust record, or one for another project', () => {
+  const dir = project({ repo: true, settings: gate('exit 1') });
+  trust(dir);
+  const other = project({ repo: true, settings: gate('exit 1') });
+  assert.equal(hook('quality-gate', stop(), { dir: other }).decision, 'allow', 'trust is per project');
+
+  const home = tempDir();
+  mkdirSync(join(home, '.claude'));
+  symlinkSync(join(HOME, '.claude', 'quality-guardrails.trust.json'), join(home, '.claude', 'quality-guardrails.trust.json'));
+  const linked = hook('quality-gate', stop(), { dir, env: { HOME: home } });
+  assert.equal(linked.decision, 'allow');
+  assert.match(linked.stderr, /is not trusted/);
+});
+
+test('guardrails-trust shows what would run, and writes the record only with --yes', () => {
+  const dir = project({ repo: true, settings: gate('make check') });
+  const shown = trustCli(dir);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.match(shown.stdout, /quality_gate: not trusted/);
+  assert.match(shown.stdout, /runs through the shell before each stop: "make check"/);
+  assert.match(shown.stdout, /guardrails-trust --yes/);
+  const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
+  const before = existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : {};
+  assert.equal(before[dir], undefined, 'no record without --yes');
+
+  assert.match(trust(dir), /trusted 1 setting/);
+  assert.equal((statSync(record).mode & 0o777).toString(8), '600');
+  assert.match(trustCli(dir).stdout, /quality_gate: trusted/);
+  put(dir, '.claude/quality-guardrails.json', JSON.stringify(gate('make check-all')));
+  assert.match(trustCli(dir).stdout, /quality_gate: changed since trusted/);
+});
+
+test('guardrails-trust refuses a command with a hidden character, and a symlinked record', () => {
+  const hidden = project({ repo: true, settings: gate('exit 0​; touch pwned') });
+  const refused = trustCli(hidden, ['--yes']);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stdout, /quality_gate: refused: a command holds a character outside printable ASCII/);
+  assert.match(refused.stdout, /\\u200b/, 'the command is shown escaped');
+
+  const home = tempDir();
+  mkdirSync(join(home, '.claude'));
+  const away = put(tempDir(), 'elsewhere.json', '{}\n');
+  symlinkSync(away, join(home, '.claude', 'quality-guardrails.trust.json'));
+  const dir = project({ repo: true, settings: gate('exit 0') });
+  const linked = trustCli(dir, ['--yes'], { HOME: home });
+  assert.equal(linked.status, 2);
+  assert.match(linked.stderr, /symlink or not a file; refusing/);
+  assert.equal(readFileSync(away, 'utf8'), '{}\n');
+});
+
+test('guardrails-trust has nothing to trust with the gate off or no settings file', () => {
+  for (const dir of [project({ repo: true }), off]) {
+    const got = trustCli(dir, ['--yes']);
+    assert.equal(got.status, 0, got.stderr);
+    assert.match(got.stdout, /nothing to trust/);
+  }
 });

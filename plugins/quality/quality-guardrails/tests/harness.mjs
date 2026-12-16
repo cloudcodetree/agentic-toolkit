@@ -24,7 +24,10 @@ export function tempDir() {
   return dir;
 }
 
-// The environment a hook runs in: no user git config, no unlock variable, no inherited project.
+// A home folder for the hooks, so a test never reads or writes the user's own trust record.
+export const HOME = tempDir();
+
+// The environment a hook runs in: no user git config, no unlock variable, no inherited project, a throwaway home.
 export function cleanEnv(extra = {}) {
   const env = { ...process.env };
   for (const name of ['GUARDRAILS_UNLOCK', 'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'GIT_DIR', 'GIT_WORK_TREE']) {
@@ -32,6 +35,7 @@ export function cleanEnv(extra = {}) {
   }
   return {
     ...env,
+    HOME,
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Tester',
@@ -70,6 +74,20 @@ export function project({ settings, repo = false, branch = 'main', commit = true
     put(dir, '.claude/quality-guardrails.json', typeof settings === 'string' ? settings : JSON.stringify(settings));
   }
   return dir;
+}
+
+// Run guardrails-trust in a project, as the user would. Returns { status, stdout, stderr }.
+export function trustCli(dir, args = [], env = {}) {
+  return spawnSync(process.execPath, [join(PLUGIN, 'bin', 'guardrails-trust'), ...args], {
+    cwd: dir, env: cleanEnv(env), encoding: 'utf8',
+  });
+}
+
+// Trust the project's current commands, as the user would after reading them.
+export function trust(dir) {
+  const done = trustCli(dir, ['--yes']);
+  if (done.status !== 0) throw new Error(`guardrails-trust --yes failed: ${done.stderr}${done.stdout}`);
+  return done.stdout;
 }
 
 // Run one hook on one event. Returns { decision: 'allow' | 'block', reason, status, stdout, stderr }.

@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
+import trust  # noqa: E402
 
 HOOK = "session-context"
 RULE_PATHS = ["CLAUDE.md", "AGENTS.md", ".claude"]
@@ -132,9 +133,22 @@ def body():
         say("token-guard: off")
 
     gate = settings["quality_gate"]
-    say("quality-gate: %s" % ("on, runs the tests before the session stops" if gate["enabled"] else "off"))
+    subject = trust.gate_subject(root, gate) if gate["enabled"] else None
+    if not gate["enabled"]:
+        say("quality-gate: off")
+    elif subject and not trust.trusted(root, subject):
+        say("quality-gate: on, but its test command `%s` is not trusted here, so it does not run. The user "
+            "reviews it with %s." % (subject[1], trust.TRUST_COMMAND))
+    else:
+        say("quality-gate: on, runs the tests before the session stops")
     say("audit-log: %s" % switch(settings["audit_log"]["enabled"]))
-    say("format-on-edit: %s" % switch(settings["format_on_edit"]["enabled"]))
+    fmt = settings["format_on_edit"]
+    subject = trust.format_subject(root, fmt) if fmt["enabled"] else None
+    if subject and (subject[1] or subject[2]) and not trust.trusted(root, subject):
+        say("format-on-edit: on, but the formatters this project chose are not trusted here, so they do not run. "
+            "The user reviews them with %s." % trust.TRUST_COMMAND)
+    else:
+        say("format-on-edit: %s" % switch(fmt["enabled"]))
     say("memory-nudge: %s" % switch(settings["memory_nudge"]["enabled"]))
 
     if paths["enabled"] and paths["main_checkout_read_only"]:

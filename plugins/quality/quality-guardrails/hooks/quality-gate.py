@@ -9,6 +9,10 @@ The test command comes from `quality_gate.command`. When that is empty the gate
 looks at the project root: package.json with a `test` script, pyproject.toml or
 pytest.ini, Cargo.toml, go.mod. With nothing to go on it prints one line and
 lets the stop through.
+
+The settings file sits in the repository, so the command runs only while the
+user's trust record holds it (see lib/trust.py and guardrails-trust). Untrusted,
+it prints one line and lets the stop through.
 """
 import hashlib
 import json
@@ -20,42 +24,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
+import trust  # noqa: E402
 
 HOOK = "quality-gate"
 MAX_SECONDS = 840       # stays under the hook timeout in hooks.json
 TAIL_LINES = 40
-
-
-def exists(root, name):
-    return os.path.exists(os.path.join(root, name))
-
-
-def detect(root):
-    """The project's test command, read from its manifest files. None when there is nothing to go on."""
-    if exists(root, "package.json"):
-        try:
-            with open(os.path.join(root, "package.json"), encoding="utf-8") as handle:
-                scripts = json.load(handle).get("scripts")
-        except (OSError, ValueError, AttributeError):
-            scripts = None
-        test = scripts.get("test") if isinstance(scripts, dict) else None
-        if isinstance(test, str) and test.strip() and "no test specified" not in test:
-            for lock, runner in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"),
-                                 ("bun.lockb", "bun")):
-                if exists(root, lock):
-                    return runner + " test"
-            return "npm test --silent"
-    if exists(root, "pyproject.toml") or exists(root, "pytest.ini"):
-        if exists(root, "uv.lock"):
-            return "uv run pytest -q"
-        if exists(root, "poetry.lock"):
-            return "poetry run pytest -q"
-        return "python3 -m pytest -q"
-    if exists(root, "Cargo.toml"):
-        return "cargo test"
-    if exists(root, "go.mod"):
-        return "go test ./..."
-    return None
 
 
 def fingerprint(root):
@@ -111,10 +84,14 @@ def body():
         return
     if event.get("stop_hook_active"):
         return      # already sent back once this turn: never loop
-    command = rules["command"].strip() or detect(root)
-    if not command:
+    subject = trust.gate_subject(root, rules)
+    if not subject:
         guardlib.warn(HOOK, "no test command found. Set quality_gate.command in .claude/quality-guardrails.json. "
                             "The stop was let through.")
+        return
+    command = subject[1]
+    if not trust.trusted(root, subject):
+        guardlib.warn(HOOK, trust.untrusted_note("The test command `%s`" % command) + " The stop was let through.")
         return
     runner = command.split()[0]
     if not rules["command"].strip() and shutil.which(runner) is None:

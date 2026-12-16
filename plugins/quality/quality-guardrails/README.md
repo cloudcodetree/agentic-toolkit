@@ -12,17 +12,19 @@ claude plugin install quality-guardrails@agentic-toolkit
 |---|---|---|---|
 | `hooks/secrets-guard.py` | PreToolUse: Write, Edit, MultiEdit, NotebookEdit, Bash | on | Refuses a write, an edit or a shell command that holds a secret-shaped string. Placeholders and variable references pass. |
 | `hooks/git-guard.py` | PreToolUse: Bash | on | Refuses a force-push to a protected branch, `--no-verify`, and a commit that holds a secret-bearing file, a secret-shaped string or an oversized file. Opt-in: no commits or pushes on a protected branch. |
-| `hooks/path-guard.py` | PreToolUse: Write, Edit, MultiEdit, NotebookEdit, Bash | on | Refuses a write to a production config file or to the guard's own settings, and removing, moving or replacing a folder that holds those settings. Opt-in: the main checkout is read-only, so edits happen in a worktree. |
+| `hooks/path-guard.py` | PreToolUse: Write, Edit, MultiEdit, NotebookEdit, Bash | on | Refuses a write to a production config file or to the guard's own settings, and removing, moving or replacing a folder that holds those settings. Always refuses a write to the trust record and `guardrails-trust --yes`, even with `path_guard` off. Opt-in: the main checkout is read-only, so edits happen in a worktree. |
 | `hooks/token-guard.py` | PreToolUse: Agent, Task, Workflow, Read, Bash | off | Every subagent call names a model. Workflows need a flag file. Listed large files are read by slice only. Listed numeric flags have a cap. |
-| `hooks/quality-gate.py` | Stop | off | Runs the project's tests before the session stops and sends a failure back, once per turn. |
+| `hooks/quality-gate.py` | Stop | off | Runs the project's tests before the session stops and sends a failure back, once per turn. Runs only a command the user trusted. |
 | `hooks/audit-log.py` | PostToolUse: every tool | off | Appends one line per tool call to a gitignored file in the project. |
 | `hooks/session-context.py` | SessionStart | on | Prints the branch, the count of uncommitted files and one line per guard saying whether it is on. |
-| `hooks/format-on-edit.py` | PostToolUse: Write, Edit, MultiEdit | off | Runs the project's own formatter on the file just written. Never installs one. A missing or failing formatter prints one line and the edit stands. |
+| `hooks/format-on-edit.py` | PostToolUse: Write, Edit, MultiEdit | off | Runs the project's own formatter on the file just written. Never installs one. A missing or failing formatter prints one line and the edit stands. A configured command or a formatter in `node_modules/.bin` runs only once the user trusted it. |
 | `hooks/memory-nudge.py` | PostToolUse: Write, Edit, MultiEdit | on | After a memory note is written, reminds that a rule useful to everyone belongs in the repository. |
 | `hooks/run.sh` | every hook | | Launcher. Checks for `python3`, then hands the event to the hook. |
 | `hooks/lib/shellparse.py` | library | | Reads a shell command the way a shell does: simple commands, wrappers, `sh -c`, `eval`, `$(...)`, heredocs. |
 | `hooks/lib/secretscan.py` | library | | The secret shapes and the placeholder test. |
 | `hooks/lib/guardlib.py` | library | | Settings, defaults, hook input and replies. |
+| `hooks/lib/trust.py` | library | | What a trust record binds, and the check the hooks make before they run a command the project chose. |
+| `bin/guardrails-trust` | bin | | Show the commands the settings ask quality-gate and format-on-edit to run, and trust them for this project with `--yes`. |
 
 ## Setup
 
@@ -40,6 +42,7 @@ claude plugin install quality-guardrails@agentic-toolkit
 
 4. Edit that file yourself. path-guard refuses tool writes to it, so a session cannot switch its own guard off. To let a session edit it, start that session with `GUARDRAILS_UNLOCK=1` in its environment. Setting the variable inside a command does not unlock it. The same rule covers the state folder and the plugin's own files, so a session that works on this plugin from a working copy needs the variable too.
 5. Add one line to the project's CLAUDE.md: "When a hook blocks a call, say what was blocked and stop. Never reach the same step another way." session-context prints the same line at every session start.
+6. If you turn on `quality_gate` or `format_on_edit`, trust what they run. See [Trusting the project's commands](#trusting-the-projects-commands).
 
 State lives in `.claude/quality-guardrails-state/` in the project: the audit log and the quality gate's last pass. The folder ignores itself in git. The plugin folder is never written to.
 
@@ -89,8 +92,17 @@ Every key of `.claude/quality-guardrails.json`, with its default. A missing key 
 - secrets-guard knows private key blocks, common cloud, code-host, chat, payment, AI service and package registry key formats, database URLs with a password and a remote host, and secret-named settings with a generated value. It never repeats the secret in its message.
 - The hooks run read-only git commands in the folder a proposed command names, before you approve it. Those calls switch off the repository's fsmonitor, pager, ssh command, clean and smudge filters, external diff and textconv, so the folder's git config runs no command.
 - git-guard checks what a commit would hold: the index, what `-a` or a path argument adds, and what a `git add` earlier in the same command line would stage.
-- quality-gate runs `quality_gate.command` through the shell with the session's permissions, with `CI=1` set so watch-mode runners exit. Treat the settings file like any other project hook: read it before trusting a repository you did not write. It skips the run when no file changed since the last pass. Outside a git repository it cannot tell, so it runs at every stop.
+- quality-gate runs `quality_gate.command` through the shell with the session's permissions, with `CI=1` set so watch-mode runners exit. It runs only a command you trusted. It skips the run when no file changed since the last pass. Outside a git repository it cannot tell, so it runs at every stop.
 - memory-nudge exits with code 2 after the write, which is how a PostToolUse hook shows text to the model. Nothing is undone.
+
+## Trusting the project's commands
+
+The settings file sits in the repository, so a project you clone can turn on quality-gate or format-on-edit and choose what they run. Those hooks run a command the project chose only while your trust record holds it. Until then they print one line naming `guardrails-trust` and let the call through.
+
+1. In the project, run `guardrails-trust`. It lists what would run: the test command, through the shell, and the `test` script of `package.json`. For format-on-edit, each entry of `format_on_edit.commands` and each formatter in `node_modules/.bin` the hook would use, with its real path and sha256.
+2. Read each command and what it runs. If you would run them yourself, run `guardrails-trust --yes`. Do it yourself, not through the session: path-guard refuses `guardrails-trust --yes` and any write to the trust record from a tool call, so a session cannot trust its own project's commands. A session started with `GUARDRAILS_UNLOCK=1` may.
+
+The record is yours, in `~/.claude/quality-guardrails.trust.json`: the real project path mapped to a sha256 per setting. A changed test command, `package.json` test script, `format_on_edit.commands` list, or a formatter in `node_modules/.bin` that is added or replaced, such as by an upgrade, needs `guardrails-trust --yes` again. The record binds those commands, not the code they load: a trusted test command runs the project's current tests, as running it by hand would. A formatter found on the `PATH` (ruff, black, gofmt, rustfmt) is your own and needs no trust. A command with a character outside printable ASCII cannot be trusted: `guardrails-trust` refuses it and prints it escaped. The script never writes the record through a symlink, and the hooks never read it through one.
 
 ## What the guards do not catch
 

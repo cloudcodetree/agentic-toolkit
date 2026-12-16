@@ -7,6 +7,8 @@ Refuses a write to a path that tools should not change:
   with GUARDRAILS_UNLOCK=1 in its environment (on by default). Removing, moving or
   replacing a folder that holds one of them is refused the same way.
 - opt-in: any tracked or new file in the main checkout, so edits happen in a worktree
+- always, even with path_guard off: the user's trust record and `guardrails-trust --yes`,
+  so a session cannot trust the commands its own project chose
 
 For Bash it reads the command the way a shell does and checks redirect targets
 and the arguments of common file tools (tee, cp, mv, rm, rsync, ln, sed -i,
@@ -22,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
 import shellparse  # noqa: E402
+import trust  # noqa: E402
 
 HOOK = "path-guard"
 SETTINGS = ".claude/quality-guardrails.json"
@@ -42,6 +45,10 @@ def inside(path, folder):
 class Guard(object):
     def __init__(self, event, settings, root):
         self.rules = settings["path_guard"]
+        if not self.rules["enabled"]:
+            # Off, it still guards the trust record: the repository's settings cannot switch that off.
+            self.rules = dict(self.rules, production_patterns=[], protect_settings=False,
+                              main_checkout_read_only=False)
         self.root = root
         self.cwd = guardlib.session_dir(event)
         self.unlocked = os.environ.get(guardlib.UNLOCK_VARIABLE) == "1"
@@ -50,7 +57,14 @@ class Guard(object):
             (os.path.join(root, guardlib.STATE_DIR), "the guardrails state folder"),
             (guardlib.plugin_dir(), "the guardrails plugin's own files"),
         ]
+        self.always = [(trust.record_path(), "the guardrails trust record")]
         self._main = False      # main checkout of the session's repository, found on first use
+
+    def guarded(self):
+        """The paths this session may not write, with a label for each."""
+        if self.unlocked:
+            return []
+        return (self.own if self.rules["protect_settings"] else []) + self.always
 
     # ---- replies ----
 
@@ -100,12 +114,11 @@ class Guard(object):
         """Refuse when a path, as written or after links are resolved, is a guarded path or holds one."""
         real = os.path.realpath(written)
         shown = guardlib.relative(written, self.root)
-        if self.rules["protect_settings"] and not self.unlocked:
-            for path, label in self.own:
-                if inside(written, path) or inside(real, os.path.realpath(path)):
-                    self.deny_own(what, shown, label)
-                if self.holds(written, real, path, how, names):
-                    self.deny_holder(what, shown, label)
+        for path, label in self.guarded():
+            if inside(written, path) or inside(real, os.path.realpath(path)):
+                self.deny_own(what, shown, label)
+            if self.holds(written, real, path, how, names):
+                self.deny_holder(what, shown, label)
         for candidate in (written, real):
             pattern = guardlib.listed(guardlib.relative(candidate, self.root), self.rules["production_patterns"])
             if pattern:
@@ -186,10 +199,23 @@ def guarded_names(path):
     return found
 
 
+def check_trust_command(guard, parsed):
+    """Refuse a command that runs guardrails-trust --yes: only the user trusts a project's commands."""
+    if guard.unlocked:
+        return
+    chunks = [command.argv for command in parsed.commands] + [_TOKEN_BREAKS.split(chunk) for chunk in parsed.unparsed]
+    for words in chunks:
+        if "--yes" in words and any(shellparse.base(word) == trust.TRUST_COMMAND for word in words):
+            guardlib.deny(
+                "path-guard blocked this command: it runs %s --yes, which lets the hooks run the commands this "
+                "project's settings chose. Only the user decides that, after reading them. Run %s without --yes "
+                "to show what it would trust, then ask the user to run %s --yes themselves."
+                % (trust.TRUST_COMMAND, trust.TRUST_COMMAND, trust.TRUST_COMMAND))
+
+
 def body():
     event, settings, root = guardlib.start(HOOK)
-    if not settings["path_guard"]["enabled"]:
-        return
+    enabled = settings["path_guard"]["enabled"]
     tool = event.get("tool_name")
     data = guardlib.tool_input(event)
     guard = Guard(event, settings, root)
@@ -202,7 +228,10 @@ def body():
     if tool != "Bash" or not isinstance(data.get("command"), str):
         return
     parsed = shellparse.parse(data["command"])
+    check_trust_command(guard, parsed)
     if parsed.unreadable:
+        if not enabled:
+            return
         guardlib.deny(
             "path-guard blocked this command: %s, so the guard cannot read which files it writes. Run the "
             "inner command directly, and pass long text in a file instead of on the command line."
