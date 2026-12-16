@@ -378,6 +378,13 @@ test('a URL whose last segment looks like a token, or with @ after the host, is 
   const params = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out;jsessionid=${KEY}/x.jpg` })
   assert.equal(params.line.url, 'https://cdn.example.test/x.jpg')
   assert.ok(!params.text.includes(KEY))
+  // A dotted token in the last segment, with the media extension only in the query string.
+  const dotted = ['tok1', 'part2', 'sig3'].join('.')
+  const hidden = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out/${dotted}?format=x.mp4` })
+  assert.match(hidden.line.url, /^sha256:[0-9a-f]{16}$/)
+  assert.ok(!hidden.text.includes(dotted))
+  const split = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out/${KEY.slice(8, 20)}.${KEY.slice(20)}.mp4` })
+  assert.match(split.line.url, /^sha256:[0-9a-f]{16}$/)
 })
 
 test('the program is the first word of the configured match, never a word of the command', () => {

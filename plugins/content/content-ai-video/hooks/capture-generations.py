@@ -388,6 +388,7 @@ def setting_of(command, match, known):
     return "unknown"
 
 
+MEDIA_NAME = re.compile(r"[A-Za-z0-9._-]+\.(?:" + MEDIA + r")", re.IGNORECASE)
 TOKEN_SEGMENT = [
     re.compile(r"[0-9a-fA-F]{32,}"),
     re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"),
@@ -406,8 +407,12 @@ def plain_url(url):
     if "@" in rest or not host:
         return digest
     last = parts.path.rsplit("/", 1)[-1].split(";", 1)[0]
-    stem = last.rsplit(".", 1)[0]
-    if not last or any(p.search(stem) for p in TOKEN_SEGMENT):
+    # Only a plain media file name passes, and the token check runs on all of it, so a token split
+    # by dots, or a media extension that sits only in the query, gives the digest.
+    if not MEDIA_NAME.fullmatch(last) or any(p.search(last) for p in TOKEN_SEGMENT):
+        return digest
+    joined = last.rsplit(".", 1)[0].replace(".", "")
+    if len(joined) >= 20 and all(re.search(c, joined) for c in (r"[a-z]", r"[A-Z]", r"\d")):
         return digest
     return f"{parts.scheme}://{host}/{last}"
 
