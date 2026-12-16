@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { HOSTING_TEMPLATE, makeSite, node, tempDir } from './helpers.mjs';
 import { handleFeed, parseTopics } from '../templates/hosting-edge/worker/index.mjs';
@@ -89,4 +89,15 @@ test('upload sends immutable cache headers and stops on the first failure', asyn
   assert.equal(calls.length, 2);
   assert.match(calls[0].url, /\/accounts\/acct\/r2\/buckets\/bkt\/objects\/a\.jpg$/);
   assert.equal(calls[0].init.headers['cache-control'], 'public, max-age=31536000, immutable');
+});
+
+// The deploy job hands the deploy token to an action: a tag can be moved, a commit cannot.
+test('the deploy workflow pins every action by full commit SHA, with its version beside it', () => {
+  const workflow = readFileSync(path.join(HOSTING_TEMPLATE, 'dot-github/workflows/deploy.yml'), 'utf8');
+  const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*(\S+)(.*)$/gm)];
+  assert.ok(uses.some(([, ref]) => ref.startsWith('cloudflare/wrangler-action@')));
+  for (const [, ref, rest] of uses) {
+    assert.match(ref, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${ref} is pinned by a full commit SHA`);
+    assert.match(rest, /^\s+# v\d+\.\d+\.\d+$/, `${ref} names its version in a trailing comment`);
+  }
 });
