@@ -361,30 +361,41 @@ test('the result URL is logged as scheme, host and last path segment only', () =
   assert.ok(!text.includes(KEY) && !text.includes('pw-in-url'))
 })
 
-test('a URL whose last segment looks like a token, or with @ after the host, is logged as a hash', () => {
+test('any URL that is not a plain media name is logged as host and a hash, with no path', () => {
   const HEX = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c'].join('')
   const UUID = ['3f2b8c1e', '9d4a', '4b7e', 'a1c2', 'd3e4f5a6b7c8'].join('-')
-  const urls = [
-    `https://cdn.example.test/out/${HEX}.png`,
-    `https://cdn.example.test/out/${UUID}.mp4`,
-    `https://cdn.example.test/out/${KEY.slice(8)}.jpg`,
-    `https://cdn.example.test/a@${KEY}/x.jpg`,
-  ]
-  for (const url of urls) {
+  const lower = ['qk3j9x', 'm2p7wz', 'r8tn4v'].join('')
+  const cases = {
+    [`https://cdn.example.test/out/${HEX}.png`]: 'png',
+    [`https://cdn.example.test/out/${UUID}.mp4`]: 'mp4',
+    [`https://cdn.example.test/out/${KEY.slice(8)}.jpg`]: 'jpg',
+    [`https://cdn.example.test/out/${lower}.jpg`]: 'jpg',
+    [`https://cdn.example.test/out/${lower.slice(0, 10)}.jpg`]: 'jpg',
+    [`https://cdn.example.test/out/deadbeefcafe.jpg`]: 'jpg',
+    [`https://cdn.example.test/out/${['tok1', 'part2', 'sig3'].join('.')}?format=x.mp4`]: 'mp4',
+    [`https://cdn.example.test/out/${KEY.slice(8, 20)}.${KEY.slice(20)}.mp4`]: 'mp4',
+    [`https://cdn.example.test/out/${'a'.repeat(41)}.png`]: 'png',
+    [`https://cdn.example.test/out/Shot.JPG`]: 'jpg',
+  }
+  for (const [url, ext] of Object.entries(cases)) {
     const { line, text } = logged(`${MATCH} m1`, { stdout: `url: ${url}` })
-    assert.match(line.url, /^sha256:[0-9a-f]{16}$/, url)
-    for (const part of [HEX, UUID, KEY.slice(8)]) assert.ok(!text.includes(part), `${url} leaked ${part}`)
+    assert.match(line.url, new RegExp(`^https://cdn\\.example\\.test/sha256-[0-9a-f]{16}\\.${ext}$`), url)
+    for (const part of [HEX, UUID, KEY.slice(8), lower, 'tok1', KEY.slice(8, 20)]) assert.ok(!text.includes(part), `${url} leaked ${part}`)
+  }
+  for (const plain of ['x.jpg', 'final-cut_v2.mp4', 'shot-12.png']) {
+    assert.equal(logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out/${plain}` }).line.url, `https://cdn.example.test/${plain}`)
   }
   const params = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out;jsessionid=${KEY}/x.jpg` })
   assert.equal(params.line.url, 'https://cdn.example.test/x.jpg')
   assert.ok(!params.text.includes(KEY))
-  // A dotted token in the last segment, with the media extension only in the query string.
-  const dotted = ['tok1', 'part2', 'sig3'].join('.')
-  const hidden = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out/${dotted}?format=x.mp4` })
-  assert.match(hidden.line.url, /^sha256:[0-9a-f]{16}$/)
-  assert.ok(!hidden.text.includes(dotted))
-  const split = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out/${KEY.slice(8, 20)}.${KEY.slice(20)}.mp4` })
-  assert.match(split.line.url, /^sha256:[0-9a-f]{16}$/)
+})
+
+test('a host label shaped like a token hides the host too', () => {
+  for (const label of [KEY.slice(8), ['9f86d081', '884c7d65'].join(''), ['q7', 'x9', 'k2', 'm4', 'p8', 'z3', 'w5', 'n6'].join('')]) {
+    const { line, text } = logged(`${MATCH} m1`, { stdout: `url: https://${label}.cdn.example.test/x.jpg` })
+    assert.match(line.url, /^sha256-[0-9a-f]{16}\.jpg$/, label)
+    assert.ok(!text.includes(label), label)
+  }
 })
 
 test('the program is the first word of the configured match, never a word of the command', () => {
