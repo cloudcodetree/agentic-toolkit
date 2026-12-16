@@ -347,6 +347,42 @@ def find_urls(text):
     return out
 
 
+# The ledger is usually committed, so the submit command is logged with its secrets replaced.
+REDACTED = "[REDACTED]"
+COMMAND_LIMIT = 2000
+# A whole word of a name, so --keyframe, --author and --design are left alone.
+SECRET_WORD = r"(?:key|token|secret|password|passwd|passphrase|pass|auth|authorization|credentials?|cookie|session|signature|sig)(?![a-z0-9])"
+REDACTIONS = [
+    # Flags whose name says secret: --api-key VALUE, --password=VALUE.
+    (re.compile(r"(?<![^\s\"'])(--?(?:[a-z0-9]+[-_])*" + SECRET_WORD + r"(?:[-_][a-z0-9]+)*)(=|\s+)(\"[^\"]*\"|'[^']*'|[^\s\"']+)", re.IGNORECASE),
+     lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}"),
+    # Environment assignments: GEN_API_KEY=VALUE.
+    (re.compile(r"(?<![^\s\"'])((?:[a-z0-9]+_)*" + SECRET_WORD + r"(?:_[a-z0-9]+)*)=(\"[^\"]*\"|'[^']*'|[^\s\"']+)", re.IGNORECASE),
+     lambda m: f"{m.group(1)}={REDACTED}"),
+    # Header values for authorization, keys and cookies.
+    (re.compile(r"((?:proxy-)?authorization|x-api-key|api-key|x-auth-token|cookie)(\s*:\s*)[^\"'\n]+", re.IGNORECASE),
+     lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}"),
+    # Schemes that carry a credential, wherever they appear.
+    (re.compile(r"\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}"), lambda m: f"{m.group(1)} {REDACTED}"),
+    # A user and password in a URL.
+    (re.compile(r"(://)[^/\s:@\"']+:[^/\s@\"']+@"), lambda m: f"{m.group(1)}{REDACTED}@"),
+    # A secret in a query string.
+    (re.compile(r"([?&](?:[a-z0-9]+_)*" + SECRET_WORD + r"(?:_[a-z0-9]+)*=)[^&\s\"']+", re.IGNORECASE), lambda m: f"{m.group(1)}{REDACTED}"),
+    # Token shapes: JSON web tokens, and long strings that mix cases and digits like a generated key.
+    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), lambda m: REDACTED),
+    (re.compile(r"[A-Za-z0-9_+/=-]{24,}"),
+     lambda m: REDACTED if re.search(r"[a-z]", m.group(0)) and re.search(r"[A-Z]", m.group(0)) and re.search(r"\d", m.group(0)) else m.group(0)),
+]
+
+
+def redact_command(command):
+    """The command as the ledger records it: secrets replaced, and cut to COMMAND_LIMIT characters."""
+    text = command.strip()
+    for pattern, replace in REDACTIONS:
+        text = pattern.sub(replace, text)
+    return text if len(text) <= COMMAND_LIMIT else text[:COMMAND_LIMIT] + "…"
+
+
 def setting_of(command, match):
     m = re.search(re.escape(match) + r"\s+(\S+)", command)
     return m.group(1).strip("'\"") if m else "unknown"
@@ -487,7 +523,7 @@ def capture(event, started):
         if ledger_ok:
             ledger_ok = append_ledger(project_dir, cfg["ledger"], {
                 "time": now, "setting": setting, "url": url, "local_path": local,
-                "command": command.strip(), "source": "capture-hook"})
+                "command": redact_command(command), "source": "capture-hook"})
 
     parts = [f"content-ai-video: {len(urls)} result(s) from {setting}."]
     parts.extend(notes)

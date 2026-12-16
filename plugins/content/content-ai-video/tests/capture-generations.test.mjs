@@ -292,3 +292,41 @@ test('fails open on malformed settings and non-JSON stdin', () => {
   assert.match(res2.stderr, /not JSON/)
   rmSync(dir, { recursive: true })
 })
+
+// The ledger is a project file that is usually committed: a secret in the submit command must
+// never reach it. Fixtures are joined from parts so no secret-shaped string sits in this file.
+test('the ledger records the submit command with its secrets redacted', () => {
+  const dir = project({ hooks: { capture: { match: MATCH } } })
+  const key = ['sk', 'live', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('-')
+  const bearer = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjMifQ', 'c2lnbmF0dXJlLXZhbHVl'].join('.')
+  const stray = ['Zq8', 'Lm2Nx7Rt5Vb9Kc3Hd6Jf1Wp4Ys0Ga'].join('')
+  const secrets = [key, bearer, 'hunter2-pass', 'qs-secret-value', 'env-secret-value', 'pw-in-url', stray]
+  const command = [
+    `GEN_API_KEY=env-secret-value ${MATCH} m1 "a red kite over hills"`,
+    `--api-key ${key}`,
+    `-H "Authorization: Bearer ${bearer}"`,
+    '--password=hunter2-pass',
+    '--callback "https://user:pw-in-url@hooks.example.test/x?token=qs-secret-value&size=2"',
+    `--extra ${stray}`,
+    '--steps 30',
+  ].join(' ')
+  const res = run(bash(command, 'url: https://cdn.example.test/x.jpg'), dir)
+  assert.equal(res.status, 0)
+  const [line] = ledger(dir)
+  for (const secret of secrets) assert.ok(!line.command.includes(secret), `the ledger holds ${secret}`)
+  assert.equal(line.setting, 'm1')
+  assert.match(line.command, /gen-tool create m1 "a red kite over hills"/, 'the rest of the command is kept')
+  assert.match(line.command, /--api-key \[REDACTED\]/)
+  assert.match(line.command, /GEN_API_KEY=\[REDACTED\]/)
+  assert.match(line.command, /size=2/)
+  assert.match(line.command, /--steps 30/)
+  rmSync(dir, { recursive: true })
+})
+
+test('a very long submit command is cut in the ledger', () => {
+  const dir = project({ hooks: { capture: { match: MATCH } } })
+  const res = run(bash(`${MATCH} m1 "${'word '.repeat(2000)}"`, 'url: https://cdn.example.test/x.jpg'), dir)
+  assert.equal(res.status, 0)
+  assert.ok(ledger(dir)[0].command.length <= 2001)
+  rmSync(dir, { recursive: true })
+})
