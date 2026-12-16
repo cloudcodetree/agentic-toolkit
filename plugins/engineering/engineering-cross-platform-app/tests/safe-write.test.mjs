@@ -72,6 +72,24 @@ test('xplat-package fill --out refuses a dangling symlink', () => {
   assert.equal(existsSync(victim), false);
 });
 
+test('xplat-package fill --out refuses a symlinked parent folder, inside the project or outside it', () => {
+  const { root, outside } = scene();
+  project({ [SETTINGS]: {}, 'in.txt': '@VERSION@' }, root);
+  symlinkSync(outside, join(root, 'dist'));
+  const inside = runBin('xplat-package', ['fill', 'in.txt', '--version', '2.0.0', '--out', 'dist/out.txt'], { cwd: root });
+  assert.notEqual(inside.status, 0);
+  assert.match(inside.stderr, /symlink/);
+  const away = join(root, '..', 'away');
+  symlinkSync(outside, away);
+  const beyond = runBin('xplat-package', ['fill', 'in.txt', '--version', '2.0.0', '--out', join(away, 'out.txt')], { cwd: root });
+  assert.notEqual(beyond.status, 0);
+  assert.match(beyond.stderr, /symlink/);
+  assert.deepEqual(readdirSync(outside), []);
+  const plain = runBin('xplat-package', ['fill', 'in.txt', '--version', '2.0.0', '--out', join(root, '..', 'plain.txt')], { cwd: root });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(readFileSync(join(root, '..', 'plain.txt'), 'utf8'), '2.0.0');
+});
+
 test('writeStamp refuses a dangling symlink at the stamp', () => {
   const { root, victim } = scene();
   mkdirSync(join(root, 'native'));
