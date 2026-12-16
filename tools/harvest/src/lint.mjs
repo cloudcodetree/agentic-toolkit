@@ -35,8 +35,9 @@ function walk(dir) {
 }
 
 // `rel` is the plugin's folder under plugins/: <domain>/<plugin>. `banned` is the private-terms
-// pattern from loadTerms in public.mjs. A hit names the file and line, never the term, so a CI log
-// cannot leak it.
+// pattern from loadTerms in public.mjs: plain text per line, `re:` for a regular expression, and an
+// unprefixed line with regex syntax stops validate with exit 2. A hit names the file and line,
+// never the term, so a CI log cannot leak it.
 export function lintPlugin(repoRoot, rel, { banned = null, marketplace = null } = {}) {
   const root = path.join(repoRoot, 'plugins', rel);
   const [domain, name] = rel.split('/');

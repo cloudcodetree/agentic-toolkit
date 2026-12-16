@@ -46,15 +46,30 @@ function termsText(repo, env) {
   return file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : env.HARVEST_PRIVATE_TERMS ?? '';
 }
 
-export function loadTerms(repo, env = process.env) {
-  const text = termsText(repo, env);
-  const terms = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-    .map((l) => (l.startsWith('re:') ? l.slice(3).trim() : escapeRe(l))).filter(Boolean);
-  return terms.length ? new RegExp(terms.map((t) => `(?:${t})`).join('|'), 'i') : null;
-}
-
-// A term is plain text. A line that starts with re: is a regular expression.
+// One term per line. `text:` marks plain text and `re:` a regular expression. An unprefixed line is
+// plain text, unless it holds regex syntax: then what it means is unclear, and the check stops
+// rather than guess. Every error names the line number only, never the term.
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const REGEX_SYNTAX = /[\\[\]()|*+?{}^$]/;
+
+export function loadTerms(repo, env = process.env) {
+  const sources = [];
+  termsText(repo, env).split('\n').forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    let source;
+    if (line.startsWith('re:')) source = line.slice(3).trim();
+    else if (line.startsWith('text:')) source = escapeRe(line.slice(5).trim());
+    else if (REGEX_SYNTAX.test(line)) throw new Error(`private terms: line ${i + 1} has regex syntax. Prefix it with re: or text:`);
+    else source = escapeRe(line);
+    if (!source) return;
+    let ok = true;
+    try { new RegExp(source, 'i'); } catch { ok = false; }
+    if (!ok) throw new Error(`private terms: line ${i + 1} is not a valid regular expression`);
+    sources.push(`(?:${source})`);
+  });
+  return sources.length ? new RegExp(sources.join('|'), 'i') : null;
+}
 
 // Every git call that reads a change asks for one fixed form: no colour, no external diff or
 // textconv driver, every file read as text, fixed prefixes, no rename pairing. No checkout setting
@@ -72,6 +87,9 @@ const attribution = (file, text) => ATTRIBUTION.some((a) => a.file.test(file) &&
 
 // A three-dot range would also list commits only the base has: read what the tip adds.
 const tipRange = (mode) => mode.replace('...', '..');
+// Every commit of a range, a side branch's included: a line one commit adds and a later one removes
+// was still pushed. A merge is diffed against its first parent, so its resolution is read too.
+const EVERY_COMMIT = ['--diff-merges=first-parent'];
 
 // Added lines as { file, line, text }. mode: '--staged', '--tree' or a commit range.
 export function addedLines(repo, mode) {
@@ -87,7 +105,7 @@ export function addedLines(repo, mode) {
     return out;
   }
   const args = mode === '--staged' ? [...GITQ, 'diff', '--cached', '-U0', ...FORM]
-    : [...GITQ, 'log', '-p', '-U0', ...FORM, '--format=', '--first-parent', '-m', tipRange(mode)];
+    : [...GITQ, 'log', '-p', '-U0', ...FORM, '--format=', ...EVERY_COMMIT, tipRange(mode)];
   const out = [];
   let file = null;
   let line = 0;
@@ -114,7 +132,7 @@ export function addedLines(repo, mode) {
 export function changedPaths(repo, mode) {
   const list = mode === '--tree' ? git(repo, ['ls-files', '-z'])
     : mode === '--staged' ? git(repo, [...GITQ, 'diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=d'])
-      : git(repo, [...GITQ, 'log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=d', '--first-parent', '-m', tipRange(mode)]);
+      : git(repo, [...GITQ, 'log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=d', ...EVERY_COMMIT, tipRange(mode)]);
   return [...new Set(list.split('\0').map((p) => p.replace(/^\n+/, '')).filter(Boolean))];
 }
 
@@ -126,12 +144,22 @@ export function messages(repo, mode) {
 
 export function scanTerms(repo, mode, terms) {
   const findings = [];
-  // A path can hold a term too: print it with every term masked, so the finding never names one.
-  const every = new RegExp(terms.source, 'gi');
-  const mask = (p) => p.replace(every, '***');
-  for (const p of changedPaths(repo, mode)) if (terms.test(p)) findings.push(`${mask(p)}: private term in file path`);
+  // A path can hold a term too. No part of such a path is printed: only its parent folders that
+  // hold no term, then a number. `git diff --name-only` lists the paths to find it.
+  const labels = new Map();
+  const safe = (p) => {
+    if (!terms.test(p)) return p;
+    if (!labels.has(p)) labels.set(p, labels.size + 1);
+    let prefix = '';
+    for (const part of p.split('/').slice(0, -1)) {
+      if (terms.test(`${prefix}${part}/`)) break;
+      prefix = `${prefix}${part}/`;
+    }
+    return `${prefix}[path ${labels.get(p)}]`;
+  };
+  for (const p of changedPaths(repo, mode)) if (terms.test(p)) findings.push(`${safe(p)}: private term in file path`);
   for (const r of addedLines(repo, mode)) {
-    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${mask(r.file)}:${r.line}: private term`);
+    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${safe(r.file)}:${r.line}: private term`);
   }
   for (const m of messages(repo, mode)) if (terms.test(m.body)) findings.push(`commit ${m.sha} message: private term`);
   return findings;
@@ -231,7 +259,8 @@ export function acceptCopies(repo, data) {
 export function checkPublic(repo, mode, { env = process.env } = {}) {
   const lines = [];
   let status = 0;
-  const terms = loadTerms(repo, env);
+  let terms;
+  try { terms = loadTerms(repo, env); } catch (error) { return { status: 2, lines: [error.message] }; }
   if (terms) {
     const found = scanTerms(repo, mode, terms);
     lines.push(...found);

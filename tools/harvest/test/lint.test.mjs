@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { lintPlugin } from '../src/lint.mjs';
 import { loadTerms } from '../src/public.mjs';
 
@@ -163,4 +165,19 @@ test('private terms and emojis are reported by file and line, the term is never 
     'demo-kit/commands/review.md:6: emoji',
   ]);
   assert.doesNotMatch(problems.join('\n'), /acme|jane/i);
+});
+
+test('validate stops on an ambiguous or broken term and names only its line', () => {
+  const validate = fileURLToPath(new URL('../bin/validate.mjs', import.meta.url));
+  for (const [terms, message] of [
+    ['zzfine\nzzsecret.*corp\n', 'private terms: line 2 has regex syntax. Prefix it with re: or text:'],
+    ['re:zz(secret\n', 'private terms: line 1 is not a valid regular expression'],
+  ]) {
+    const run = spawnSync(process.execPath, [validate, '--lint-only'], {
+      encoding: 'utf8', env: { ...process.env, HARVEST_REQUIRE_TERMS: '1', HARVEST_PRIVATE_TERMS: terms },
+    });
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.equal(run.stderr.trim(), message);
+    assert.doesNotMatch(run.stdout + run.stderr, /secret/);
+  }
 });

@@ -21,7 +21,13 @@ if (unknown.length) {
   process.exit(2);
 }
 const plugins = wanted.length ? wanted : all;
-const banned = loadTerms(root);
+let banned;
+try {
+  banned = loadTerms(root);
+} catch (error) {
+  console.error(error.message); // names a line number, never a term
+  process.exit(2);
+}
 if (!banned) console.log('note: no tools/harvest/.data/banned-terms.txt or HARVEST_PRIVATE_TERMS, so private terms are not checked');
 
 function validate(target) {
