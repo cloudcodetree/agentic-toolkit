@@ -1,11 +1,12 @@
 // The judge: one headless Claude call per result folder. It reads that folder's screenshots and
 // marks each checkpoint pass or doubt, and verdicts.json is written beside result.json.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { resultDirs } from './run-dir.mjs';
+import { safeWrite } from './safe-write.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAX_REPLY = 16 * 1024 * 1024;
@@ -57,7 +58,7 @@ export async function judge(result, dir, ask) {
   const checkpoints = checkpointsOf(result);
   if (checkpoints.length === 0) return { judged: true, verdicts: [] };
   const ids = checkpoints.map(c => c.id);
-  writeFileSync(join(dir, 'judge-input.md'), inputText(checkpoints));
+  safeWrite(join(dir, 'judge-input.md'), inputText(checkpoints));
   let why = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const read = readVerdicts(await ask(dir), ids);
@@ -124,7 +125,7 @@ export async function main(argv, env = process.env) {
   const tokens = { input: 0, output: 0 };
   await pool(dirs, Number(env.E2E_JUDGE_JOBS) || config.judge.jobs, async ({ id, size, dir }) => {
     const verdicts = await judge(JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')), dir, ask);
-    writeFileSync(join(dir, 'verdicts.json'), JSON.stringify(verdicts, null, 2));
+    safeWrite(join(dir, 'verdicts.json'), JSON.stringify(verdicts, null, 2));
     const usage = verdicts.usage ?? {};
     tokens.input += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     tokens.output += usage.output_tokens ?? 0;

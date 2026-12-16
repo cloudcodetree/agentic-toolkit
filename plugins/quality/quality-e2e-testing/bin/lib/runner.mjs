@@ -2,7 +2,7 @@
 // <run>/<scenario>/<size>/ as result.json, check-NN.png screenshots, a video and a trace. A run
 // that finishes exits 0 whatever the app did. What the app did is data in result.json, read later
 // by the findings, the judge and the report. Only a broken runner exits non-zero.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { behindWanted, newContextWithId, newPageBehind } from './behind.mjs';
@@ -13,6 +13,7 @@ import { browserMissing, loadChromium } from './playwright.mjs';
 import { CANARY_ID, readStep } from './scenario.mjs';
 import { pick } from './scenarios.mjs';
 import { safeUrl, redactUrlsIn } from './redact.mjs';
+import { safeWrite } from './safe-write.mjs';
 import { refusal, startServer } from './serve.mjs';
 import { stepsLine } from './steps.mjs';
 
@@ -194,7 +195,7 @@ export async function record(browser, { scenario, size }, ctx) {
   } finally {
     clearTimeout(timer);
     state.stopped = true;
-    const save = () => writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2));
+    const save = () => safeWrite(join(dir, 'result.json'), JSON.stringify(result, null, 2));
     result.endedAt = Date.now();
     save();
     await capped(context.tracing.stop({ path: join(dir, 'trace.zip') }), CLOSE_MS);

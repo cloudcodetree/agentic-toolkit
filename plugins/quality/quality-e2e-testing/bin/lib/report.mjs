@@ -1,11 +1,12 @@
 // The run's report: report.html and summary.md in the run folder, every video played in the page,
 // traces kept only where something was found, and the run's verdict as the exit code.
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { findingsOf } from './findings.mjs';
 import { trusted } from './judge.mjs';
 import { readRun } from './run-dir.mjs';
+import { safeWrite } from './safe-write.mjs';
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = value => String(value).replace(/[&<>"']/g, c => ESCAPES[c]);
@@ -121,8 +122,8 @@ export function main(argv, env = process.env) {
     return;
   }
   const summary = summarize(entries);
-  writeFileSync(join(runDir, 'report.html'), html(summary));
-  writeFileSync(join(runDir, 'summary.md'), markdown(summary));
+  safeWrite(join(runDir, 'report.html'), html(summary));
+  safeWrite(join(runDir, 'summary.md'), markdown(summary));
   for (const path of mediaToDrop(summary)) rmSync(path, { force: true });
   console.log(markdown(summary));
   console.log(`report: ${join(runDir, 'report.html')}`);

@@ -22,7 +22,7 @@ Not for unit tests, and not for a dev server: the run serves the production buil
 
 1. Read the project. Write down: the build command and its output folder, the dev and preview ports already in use, the default branch, every third-party host the app calls (search the source for `fetch(`, `https://` and API client setup), how sign-in state is stored, and any test tooling already present.
 2. Check that Playwright is in the project: look for `@playwright/test` or `playwright` in `package.json`. If it is missing, say that installing needs the network, then run `npm install --save-dev @playwright/test` and `npx playwright install chromium`. Never install anything into the plugin.
-3. Copy the templates. Run `node <this skill's folder>/scripts/copy-templates.mjs --dry-run` from the project root and show the list. Add `--no-ci` when the project does not use GitHub Actions. Then run it without `--dry-run`. It never overwrites a file: an existing one is kept, or written beside as `<name>.new` with `--beside`.
+3. Copy the templates. Run `node <this skill's folder>/scripts/copy-templates.mjs --dry-run` from the project root and show the list. Add `--no-ci` when the project does not use GitHub Actions. Then run it without `--dry-run`. It never overwrites a file: an existing one is kept, or written beside as `<name>.new` with `--beside`. It never writes through a symlink: such a file is listed as refused and the script exits 1.
 4. Fill `.claude/quality-e2e-testing.json` (keys in the plugin README):
    - `appName`, `baseRef` (`origin/<default branch>`), `sourceGlobs` (the app's source folders).
    - `targets.local.serve`: the build output folder. `targets.local.build`: the build command.
