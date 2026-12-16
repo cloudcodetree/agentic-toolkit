@@ -11,7 +11,7 @@ import { buildFeeds } from '../templates/site/scripts/build-feeds.mjs';
 import { buildSearch } from '../templates/site/scripts/build-search.mjs';
 import { markPreview } from '../templates/site/scripts/check-build.mjs';
 import { writeFileSafe } from '../templates/site/scripts/lib/write.mjs';
-import { saveIndex } from '../templates/hosting-edge/scripts/upload-images.mjs';
+import { main as uploadMain, saveIndex } from '../templates/hosting-edge/scripts/upload-images.mjs';
 import { makeSite, run, tempDir } from './helpers.mjs';
 
 /** An outside folder next to `root`'s parent; `victim` is a path in it that must stay absent. */
@@ -175,6 +175,29 @@ test('upload-images refuses a dangling symlink at the post index', () => {
   const dir = tempDir();
   const { victim } = outsideOf(path.join(dir, 'project'));
   symlinkSync(victim, path.join(dir, 'index.json'));
-  assert.throws(() => saveIndex(path.join(dir, 'index.json'), []), /symlink/);
+  assert.throws(() => saveIndex(path.join(dir, 'index.json'), [], dir), /symlink/);
   assert.equal(existsSync(victim), false);
+});
+
+test('upload-images refuses a linked folder on the way to the index, before any upload', async () => {
+  const dir = tempDir();
+  const root = path.join(dir, 'project');
+  const { outside } = outsideOf(root);
+  mkdirSync(path.join(root, 'content'), { recursive: true });
+  const posts = [{ id: 'hello', title: 'Hello' }];
+  writeFileSync(path.join(outside, 'index.json'), `${JSON.stringify(posts)}\n`);
+  symlinkSync(outside, path.join(root, 'content/posts'));
+  assert.throws(() => saveIndex(path.join(root, 'content/posts/index.json'), posts, root), /symlink/);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
+  mkdirSync(path.join(root, '.prepared'));
+  writeFileSync(path.join(root, '.prepared/hello.jpg'), jpeg);
+  writeFileSync(path.join(root, '.prepared/manifest.json'), JSON.stringify([{ id: 'hello', bytes: jpeg.length }]));
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url); return { ok: true, status: 200 }; };
+  await assert.rejects(
+    uploadMain(['.prepared', '--bucket', 'b', '--base', 'https://img.example.test'], { cwd: root, env: { CLOUDFLARE_API_TOKEN: 't', CLOUDFLARE_ACCOUNT_ID: 'a' }, fetchImpl }),
+    /symlink/,
+  );
+  assert.deepEqual(calls, [], 'nothing was uploaded');
+  assert.equal(readFileSync(path.join(outside, 'index.json'), 'utf8'), `${JSON.stringify(posts)}\n`);
 });
