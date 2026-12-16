@@ -93,11 +93,15 @@ function stepScript(name) {
   return body.join('\n');
 }
 
-test('the workflow does not keep the checkout token and tells the user to pin actions by SHA', () => {
+test('the workflow does not keep the checkout token and pins every action by full commit SHA', () => {
   const workflow = readFileSync(WORKFLOW, 'utf8');
   assert.match(workflow, /uses: actions\/checkout@[^\n]*\n\s+with:\n\s+persist-credentials: false/);
-  assert.match(workflow, /full commit SHA/);
-  assert.doesNotMatch(workflow, /@[0-9a-f]{40}\b/, 'no SHA is invented for the user');
+  const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*(\S+)(.*)$/gm)];
+  assert.ok(uses.length >= 3);
+  for (const [, ref, rest] of uses) {
+    assert.match(ref, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${ref} is pinned by a full commit SHA`);
+    assert.match(rest, /^\s+# v\d+\.\d+\.\d+$/, `${ref} names its version in a trailing comment`);
+  }
 });
 
 test('the plugin is fetched at a commit from E2E_PLUGIN_REF, never the default branch', () => {
