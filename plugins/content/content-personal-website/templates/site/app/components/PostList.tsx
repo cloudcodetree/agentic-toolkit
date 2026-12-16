@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { formatDate, slugForTag, type Post } from '../lib/content';
 
-export default function PostList({ posts }: { posts: Post[] }) {
+// Each title is a heading one level below the list's own context: h2 straight under the page's h1,
+// h3 where the list sits in a section that has its own h2. Headings never skip a level.
+export default function PostList({ posts, headingLevel = 'h2' }: { posts: Post[]; headingLevel?: 'h2' | 'h3' }) {
+  const Heading = headingLevel;
   return (
     <ul className="space-y-8">
       {posts.map((p) => (
@@ -11,9 +14,9 @@ export default function PostList({ posts }: { posts: Post[] }) {
               <time dateTime={p.date}>{formatDate(p.date)}</time>
               {p.readTime ? ` · ${p.readTime} min read` : ''}
             </p>
-            <h3 className="mt-1 text-xl font-semibold">
+            <Heading className="mt-1 text-xl font-semibold">
               <Link href={`/blog/${p.id}/`} className="hover:text-accent">{p.title}</Link>
-            </h3>
+            </Heading>
             <p className="mt-2 text-muted">{p.excerpt}</p>
             <TagList tags={p.tags} />
           </article>

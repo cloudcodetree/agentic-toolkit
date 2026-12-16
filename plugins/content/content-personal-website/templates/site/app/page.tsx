@@ -23,7 +23,7 @@ export default function Home() {
       {sectionOn('blog') && latest.length > 0 && (
         <section className="mb-14" aria-labelledby="latest">
           <h2 id="latest" className="mb-6 text-2xl font-semibold">Latest writing</h2>
-          <PostList posts={latest} />
+          <PostList posts={latest} headingLevel="h3" />
           <p className="mt-6"><Link href="/blog/" className="text-accent underline">All posts</Link></p>
         </section>
       )}
