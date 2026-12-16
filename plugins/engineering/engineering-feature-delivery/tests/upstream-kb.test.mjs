@@ -220,3 +220,49 @@ test('refresh refuses a knowledge-base folder that links outside the project', {
   assert.match(r.err, /symlink/);
   assert.deepEqual(fs.readdirSync(outside), []);
 });
+
+test('a kb setting that is absolute or climbs out of the project is refused before any write', { skip: SKIP }, (t) => {
+  const { project } = setup(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-kb-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(project, '.claude'));
+  const settingsFile = path.join(project, '.claude', 'engineering-feature-delivery.json');
+  for (const value of [outside, '../escape', 'notes/../../escape', 'notes/..', '.', '']) {
+    fs.writeFileSync(settingsFile, JSON.stringify({ upstream: { kb: value } }));
+    for (const command of ['refresh', 'status', 'acknowledge']) {
+      const r = kb(project, command, ...(command === 'refresh' ? ['--no-fetch'] : []));
+      assert.equal(r.code, 1, `${command} with kb ${value}`);
+      assert.match(r.err, /^error: .*kb/, `${command} with kb ${value}`);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(outside), []);
+  assert.ok(!fs.existsSync(path.join(path.dirname(project), 'escape')));
+  fs.writeFileSync(settingsFile, JSON.stringify({ upstream: { kb: './notes//upstream/' } }));
+  assert.equal(kb(project, 'refresh', '--no-fetch').code, 0);
+  assert.ok(fs.existsSync(path.join(project, 'notes', 'upstream', 'CHANGES.md')));
+});
+
+test('refuse_links refuses a path outside the root and returns the checked path inside it', { skip: SKIP }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-kb-root-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const code = [
+    'import importlib.util, json, sys',
+    'spec = importlib.util.spec_from_file_location("upstream_kb", sys.argv[1])',
+    'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
+    'root = sys.argv[2]',
+    'out = {"inside": m.refuse_links(root + "/kb/./x.md", root)}',
+    'for name, p in [("sibling", root + "-other/x.md"), ("climb", root + "/kb/../../x.md")]:',
+    '    try:',
+    '        m.refuse_links(p, root); out[name] = "allowed"',
+    '    except m.LinkRefused:',
+    '        out[name] = "refused"',
+    'print(json.dumps(out))',
+  ].join('\n');
+  const r = spawnSync('python3', ['-I', '-B', '-c', code, SCRIPT, root], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), {
+    inside: path.join(root, 'kb', 'x.md'),
+    sibling: 'refused',
+    climb: 'refused',
+  });
+});

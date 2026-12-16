@@ -60,7 +60,7 @@ Everything works with no setup. Optional settings go in `.claude/engineering-fea
 - `verifier`: the agent `build-plan` verifies each task with. A plan task assigned to this agent is a gate: it is checked, not built. Default `debugger`.
 - `critics`: extra critique seats for `plan-spec`, each an agent and the lens it critiques through, for example business value. Default none.
 - The workflows read these keys through an agent call that reads only the settings file, never the plan, and the same keys passed as workflow args win. A plan names roles. It never picks an agent from another plugin by itself.
-- `upstream`: used by `watch-upstream`. Put a clone of the upstream repository in the checkouts folder and add both folders to the project's ignore file. Needs Python 3 and `git`.
+- `upstream`: used by `watch-upstream`. Put a clone of the upstream repository in the checkouts folder and add both folders to the project's ignore file. `kb` must be a relative folder inside the project, with no `..`. The script refuses anything else and never writes through a symlink. Needs Python 3 and `git`.
 - `parity`: used by `compare-with-competitor`. Without it, the skill asks for the reference name and URLs.
 
 Agents read project facts from CLAUDE.md, the README, config and code. Code review, QA verification and security review live in the `quality-code-review` plugin. Pieces here use it when it is installed and fall back to `architect`, `test-writer` and `debugger` when it is not.

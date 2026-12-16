@@ -8,7 +8,7 @@ Usage:
 
 Settings: the "upstream" block of .claude/engineering-feature-delivery.json in the project.
   checkouts    folder holding one git checkout, or one per subfolder (default .upstream)
-  kb           folder for the generated knowledge base (default .upstream-kb)
+  kb           folder for the generated knowledge base, relative, inside the project (default .upstream-kb)
   max_commits  commits listed per repository in CHANGES.md (default 50)
 Standard library only.
 """
@@ -37,7 +37,7 @@ def settings(project):
         except (OSError, ValueError) as e:
             print(f"warning: cannot read {path}: {e}. Using defaults.", file=sys.stderr)
     cfg["checkouts"] = os.path.join(project, cfg["checkouts"])
-    cfg["kb"] = os.path.join(project, cfg["kb"])
+    cfg["kb"] = os.path.join(project, kb_folder(cfg["kb"]))
     cfg["project"] = project
     return cfg
 
@@ -46,29 +46,45 @@ class LinkRefused(Exception):
     pass
 
 
+class BadSetting(Exception):
+    pass
+
+
+def kb_folder(value):
+    """The kb setting, normalised once: a relative folder inside the project, never absolute or with '..'."""
+    parts = str(value).replace("\\", "/").split("/") if isinstance(value, str) else None
+    if not value or parts is None or os.path.isabs(value) or os.pardir in parts:
+        raise BadSetting(f"the kb setting {value!r} must be a relative folder inside the project, without '..'.")
+    folder = os.path.normpath(value)
+    if folder == os.curdir:
+        raise BadSetting(f"the kb setting {value!r} must name a folder below the project root.")
+    return folder
+
+
 def refuse_links(path, root):
-    """Raise LinkRefused when `path`, or a folder between `root` and it, is a symlink.
-    A path outside `root` has only itself checked."""
+    """Return `path` as an absolute path after checking it: raise LinkRefused when it is outside
+    `root`, or when it or a folder between `root` and it is a symlink. Open only the returned path."""
     path = os.path.abspath(path)
+    root = os.path.abspath(root)
     rel = os.path.relpath(path, root)
     if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
-        at, parts = os.path.dirname(path), [os.path.basename(path)]
-    else:
-        at, parts = root, [p for p in rel.split(os.sep) if p and p != os.curdir]
-    for part in parts:
+        raise LinkRefused(f"{path} is outside {root}. Refusing to write there.")
+    at = root
+    for part in [p for p in rel.split(os.sep) if p and p != os.curdir]:
         at = os.path.join(at, part)
         try:
             mode = os.lstat(at).st_mode
         except FileNotFoundError:
-            return
+            return path
         if S_ISLNK(mode):
             raise LinkRefused(f"{at} is a symlink. Refusing to write through it. Remove the link and run again.")
+    return path
 
 
 def write_text(path, text, root, create_only=False):
     """Write `text` to `path` without following a symlink: lstat every folder from `root` down,
     create a new file exclusively, and open an existing one with O_NOFOLLOW."""
-    refuse_links(path, root)
+    path = refuse_links(path, root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
     if create_only or not os.path.lexists(path):
@@ -138,8 +154,7 @@ def unreviewed(path, base, head):
 
 
 def refresh(cfg, stale_hours, fetch):
-    kb = cfg["kb"]
-    refuse_links(kb, cfg["project"])
+    kb = refuse_links(cfg["kb"], cfg["project"])
     os.makedirs(kb, exist_ok=True)
     state = load(os.path.join(kb, "state.json"), {})
     if stale_hours is not None and state.get("refreshed_at"):
@@ -239,14 +254,14 @@ def main():
     sub.add_parser("status", help="one line for session start")
     sub.add_parser("acknowledge", help="mark the refreshed heads as reviewed")
     args = parser.parse_args()
-    cfg = settings(os.path.abspath(args.project))
     try:
+        cfg = settings(os.path.abspath(args.project))
         if args.command == "refresh":
             return refresh(cfg, args.if_stale_hours, not args.no_fetch)
         if args.command == "status":
             return status(cfg)
         return acknowledge(cfg)
-    except LinkRefused as e:
+    except (LinkRefused, BadSetting) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
