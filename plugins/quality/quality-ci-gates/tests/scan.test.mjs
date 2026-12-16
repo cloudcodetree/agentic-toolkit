@@ -27,6 +27,15 @@ test('ci workflow: the scans and checks jobs run for every pull request, whateve
   }
 });
 
+test('ci workflow: the checks job runs the base branch\'s command list, never the pull request\'s alone', () => {
+  // A pull request that empties pre_push.commands or breaks the settings file must not get a green
+  // required check for running nothing.
+  const checks = jobsOf('ci-gates.yml').checks;
+  assert.match(checks, /ref: \$\{\{ github\.base_ref \|\| github\.event\.repository\.default_branch \}\}/);
+  assert.match(checks, /config=\.\.\/rules\/\.claude\/quality-ci-gates\.json/);
+  assert.match(checks, /gate-run" --from pre_push\.commands --allow-empty --config "\$config"/);
+});
+
 const scan = (dir, ...args) => run('gate-scan', args, { cwd: dir });
 
 test('secrets: a staged credential is refused, by file and line, never echoed', () => {

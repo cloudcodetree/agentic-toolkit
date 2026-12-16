@@ -18,7 +18,7 @@ claude plugin install quality-ci-gates@agentic-toolkit
 | `gate-message` | bin | The commit-msg step: optional attribution stripping, private facts and denylist entries in the message, trailer and change-together rules. |
 | `gate-pre-push` | bin | The push gate: range, worktree at the pushed commit, scans, project checks (remembered per tree), AI review, one pass line. |
 | `gate-review` | bin | The headless AI review of a range with the claude CLI; the verdict is the last verdict line. |
-| `gate-run` | bin | Run many checks side by side and name the failures; `--from pre_push.commands` for CI. |
+| `gate-run` | bin | Run many checks side by side and name the failures; `--from pre_push.commands` for CI, which fails on a list that is unset or empty unless `--allow-empty` is given. |
 | `gate-ratchet` | bin | Baselines that may only shrink: function length (TypeScript, JavaScript, Python) and pattern counts. |
 | `gate-mutation` | bin | Every documented `NAME_MUTATION=value` switch still turns its test red, on an assertion. |
 | `gate-licences` | bin | Dependency licences against an allowlist; writes and checks a third-party notices file. |
@@ -44,7 +44,7 @@ Every gate that cannot run blocks: a missing script, an unreadable rule, a range
 
 ## Settings
 
-`.claude/quality-ci-gates.json`, read from the commit being judged. A missing key keeps its default; a key of the wrong type keeps its default and is reported. In every path list `*` crosses folders, a pattern with no slash matches the file name in any folder, and `!pattern` is an exception.
+`.claude/quality-ci-gates.json`, read from the commit being judged. A missing key keeps its default. A file that is empty, is not valid JSON or holds a value of the wrong type stops every gate with exit 2: the defaults run no checks, so a broken file must not pass for them. In every path list `*` crosses folders, a pattern with no slash matches the file name in any folder, and `!pattern` is an exception.
 
 | Key | Default | Meaning |
 |---|---|---|
