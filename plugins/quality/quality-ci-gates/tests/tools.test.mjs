@@ -132,6 +132,31 @@ test('doctor: a Node floor above this one, a missing tool and unset hooks are re
   assert.equal(run('gate-doctor', [], { cwd: fine }).code, 0);
 });
 
+test('doctor: core.hooksPath pointing anywhere but .githooks is a warning, .githooks itself is ok', () => {
+  const dir = repo({ config: { review: { enabled: false } } });
+  for (const hook of ['pre-commit', 'commit-msg', 'pre-push']) {
+    put(dir, `.githooks/${hook}`, '#!/bin/sh\n');
+    put(dir, `.other-hooks/${hook}`, '#!/bin/sh\n');
+  }
+  git(dir, 'config', 'core.hooksPath', '.other-hooks');
+  const elsewhere = run('gate-doctor', [], { cwd: dir });
+  assert.match(elsewhere.out, /warn {5}core\.hooksPath is \.other-hooks, not \.githooks/);
+  git(dir, 'config', 'core.hooksPath', '.githooks');
+  const home = run('gate-doctor', [], { cwd: dir });
+  assert.ok(!/warn {5}core\.hooksPath/.test(home.out), home.out);
+  git(dir, 'config', 'core.hooksPath', path.join(dir, '.githooks'));
+  assert.ok(!/warn {5}core\.hooksPath/.test(run('gate-doctor', [], { cwd: dir }).out), 'an absolute path to .githooks is the same folder');
+});
+
+test('doctor: a settings file it cannot read is reported as MISSING, and the rest still runs', () => {
+  const dir = repo();
+  put(dir, '.claude/quality-ci-gates.json', '{ "review": { "enabled": false }, }\n');
+  const r = run('gate-doctor', [], { cwd: dir });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /MISSING {2}settings: .*cannot be read/);
+  assert.match(r.out, /ok {7}git /);
+});
+
 test('dep merge: the CI step reads its inputs from the environment and writes merge=true|false', () => {
   const dir = repo();
   const tmp = tempDir();
