@@ -101,7 +101,7 @@ Every pushed commit of this repo is public for good, its message included. The g
 4. Record it in `tools/harvest/.data/crossref/<plugin>.json`: which sources fed the piece, and which were left out and why.
 5. Run `pnpm scan` again. It exits non-zero while any source is unmapped or has changed since it was mapped. `pnpm scan --accept` records the current state of every mapped source.
 
-Put names that must never reach this repo in `tools/harvest/.data/banned-terms.txt`, one regular expression per line: your project, product and client names. `pnpm validate:plugins` refuses any plugin file that matches, and `harvest public` refuses any added line or commit message that matches. CI reads the same list from the `HARVEST_PRIVATE_TERMS` repository secret.
+Put names that must never reach this repo in `tools/harvest/.data/banned-terms.txt`, one per line: your project, product and client names. Each line is plain text, matched without regard to case. Start a line with `re:` to write a regular expression, or with `text:` to keep characters such as `+` or `(` literal. A line with regex syntax and neither prefix stops both checks with exit 2 and names only its line number. `pnpm validate:plugins` refuses any plugin file that matches. `harvest public` refuses any file path, added line or commit message that matches, in every commit of the range. CI reads the same list from the `HARVEST_PRIVATE_TERMS` repository secret, and only from there.
 
 The scan never reads:
 

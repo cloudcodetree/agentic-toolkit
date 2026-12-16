@@ -54,6 +54,9 @@ export const tildify = (p) => (p.startsWith(os.homedir()) ? '~' + p.slice(os.hom
 export const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const json = (value) => JSON.stringify(value, null, 2) + '\n';
 const readJson = (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback);
+// The physical path in its on-disk case. The JS realpath keeps the case a link was written in, so
+// on a case-insensitive disk two spellings of one folder would compare unequal.
+const realpath = (p) => fs.realpathSync.native(p);
 const isDir = (p) => {
   try { return fs.statSync(p).isDirectory(); } catch { return false; }
 };
@@ -117,19 +120,33 @@ export function restrictedDirs(projectDirs) {
   const out = new Set();
   for (const dir of projectDirs) {
     if (!isDir(path.join(dir, '.claude', 'nda'))) continue;
-    out.add(fs.realpathSync(dir));
+    out.add(realpath(dir));
     const client = path.join(dir, 'client');
     if (!isDir(client)) continue;
     for (const name of fs.readdirSync(client)) {
-      try { out.add(fs.realpathSync(path.join(client, name))); } catch { /* dangling link */ }
+      try { out.add(realpath(path.join(client, name))); } catch { /* dangling link */ }
     }
   }
   return out;
 }
 
+// Every folder at any depth under dir that carries an NDA marker. Links are not followed: a link
+// is judged where it leads, by the guard.
+function nestedNdaDirs(dir) {
+  const found = [];
+  const walk = (d) => {
+    let entries;
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    if (isDir(path.join(d, '.claude', 'nda'))) found.push(d);
+    for (const e of entries) if (e.isDirectory() && e.name !== '.git') walk(path.join(d, e.name));
+  };
+  walk(dir);
+  return found;
+}
+
 export const OPT_OUT = '.no-harvest';
 
-function findClaudeDirs(projectDir, maxDepth, prune) {
+function findClaudeDirs(projectDir, maxDepth, prune, guard) {
   const found = [];
   const walk = (dir, depth) => {
     let entries;
@@ -138,23 +155,49 @@ function findClaudeDirs(projectDir, maxDepth, prune) {
     for (const e of entries) {
       if (!e.isDirectory() || prune.includes(e.name)) continue;
       const full = path.join(dir, e.name);
-      if (e.name === '.claude' || e.name === '.agents') found.push(full);
-      else if (depth < maxDepth) walk(full, depth + 1);
+      if (guard(full)) continue; // under an NDA marker, a client clone or an excluded project
+      if (e.name === '.claude' || e.name === '.agents') {
+        if (!fs.existsSync(path.join(full, OPT_OUT))) found.push(full); // .claude itself can opt out
+      } else if (depth < maxDepth) walk(full, depth + 1);
     }
   };
   walk(projectDir, 0);
   return found;
 }
 
-// Every file under dir, following symlinks. Dangling links are counted, not returned.
-function listFiles(dir, counters) {
+const isUnder = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+
+// A link can lead anywhere, so every path is judged by where it really is. The guard returns true
+// when the real path is outside the project, under a blocked folder (an NDA project, the clones it
+// links to, an excluded project), or below a folder of the project that opts out or carries an
+// NDA marker. A dangling path returns false: the caller counts it.
+function makeGuard(projectReal, blocked) {
+  return (full) => {
+    let real;
+    try { real = realpath(full); } catch { return false; }
+    if (!isUnder(real, projectReal)) return true;
+    if ([...blocked].some((dir) => isUnder(real, dir))) return true;
+    for (let d = real; isUnder(d, projectReal); d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, OPT_OUT)) || isDir(path.join(d, '.claude', 'nda'))) return true;
+      if (d === projectReal) break;
+    }
+    return false;
+  };
+}
+
+// Every file under dir, following symlinks that stay inside the project. A folder that holds
+// .no-harvest is skipped. Dangling and refused links are counted, not returned.
+function listFiles(dir, counters, guard) {
   const out = [];
   const walk = (d) => {
-    for (const name of fs.readdirSync(d).sort()) {
+    const names = fs.readdirSync(d);
+    if (names.includes(OPT_OUT)) return; // this folder opted out, at any depth
+    for (const name of names.sort()) {
       if (name === '.DS_Store' || name === '__pycache__') continue;
       const full = path.join(d, name);
       let st;
       try { st = fs.statSync(full); } catch { counters.dangling += 1; continue; }
+      if (guard(full)) { counters.refused += 1; continue; }
       if (st.isDirectory()) walk(full);
       else if (st.isFile()) out.push({ abs: full, rel: path.relative(dir, full), mtime: st.mtimeMs, mode: st.mode & 0o777 });
     }
@@ -175,27 +218,70 @@ function ignoreProbes(projectReal, abs) {
   }
   probes.push(link ?? abs);
   if (link) {
-    const real = fs.realpathSync(abs);
+    const real = realpath(abs);
     if (real.startsWith(projectReal + path.sep)) probes.push(real);
   }
   return probes;
 }
 
-// Files the source repo gitignores. They are machine-local or private by the owner's own marking.
-// A git failure stops the scan: this check must never pass by accident.
-function gitIgnored(projectDir, absPaths) {
-  const inRepo = spawnSync('git', ['-C', projectDir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' });
-  if (!absPaths.length || inRepo.status !== 0) return new Set();
-  const projectReal = fs.realpathSync(projectDir);
-  const probesOf = new Map(absPaths.map((abs) => [abs, ignoreProbes(projectReal, path.join(projectReal, path.relative(projectDir, abs)))]));
-  const run = spawnSync('git', ['-C', projectReal, 'check-ignore', '--stdin'], {
-    input: [...new Set([...probesOf.values()].flat())].join('\n'), encoding: 'utf8',
-  });
-  if (run.status !== 0 && run.status !== 1) {
-    throw new Error(`git check-ignore failed in ${projectDir}: ${run.stderr.trim()}`);
+// True when dir holds a .git entry. An entry that cannot be checked counts as present.
+function hasGitEntry(dir) {
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return true;
+  } catch (error) {
+    return error.code !== 'ENOENT' && error.code !== 'ENOTDIR';
   }
-  const hits = new Set(run.stdout.split('\n').filter(Boolean));
-  return new Set(absPaths.filter((abs) => probesOf.get(abs).some((probe) => hits.has(probe))));
+}
+
+// Every folder at or above dir, a physical path, that holds a .git entry, nearest first.
+function enclosingRepos(dir, cache) {
+  if (!cache.has(dir)) {
+    const parent = path.dirname(dir);
+    const above = parent === dir ? [] : enclosingRepos(parent, cache);
+    cache.set(dir, hasGitEntry(dir) ? [dir, ...above] : above);
+  }
+  return cache.get(dir);
+}
+
+const why = (run) => (run.error ? run.error.message : (run.stderr ?? '').trim());
+
+// Files a repo they sit in gitignores. They are machine-local or private by the owner's own marking.
+// A probe is asked of the nearest repo it really sits in. Each repo further out is asked about the
+// root of the repo nested in it, since git answers nothing for a path inside a nested repo. One
+// that ignores it hides everything inside. A git failure stops the scan: this check must never pass
+// by accident. A probe has no repo only when no .git entry exists from its folder up to the
+// filesystem root. Paths go in and out NUL-separated, so no name is quoted.
+function gitIgnored(projectDir, absPaths) {
+  if (!absPaths.length) return new Set();
+  const projectReal = realpath(projectDir);
+  const probesOf = new Map(absPaths.map((abs) => [abs, ignoreProbes(projectReal, path.join(projectReal, path.relative(projectDir, abs)))]));
+  const cache = new Map();
+  // Questions keyed `<repo root>\0<mode>`. The nearest repo is asked with its index. A repo further
+  // out is asked with --no-index, which reads only its ignore rules: with its index, git refuses a
+  // path inside a nested repo or submodule. It is asked about the nested repo's root and about the
+  // probe itself, so a pattern such as `nested/*` or `*-local.md` counts too.
+  const asks = new Map();
+  const asksOf = new Map(); // probe -> question keys plus paths; any hit ignores the probe
+  for (const probe of new Set([...probesOf.values()].flat())) {
+    const repos = enclosingRepos(path.dirname(probe), cache);
+    const pairs = repos.flatMap((root, i) => (i === 0 ? [[`${root}\0index`, probe]]
+      : [[`${root}\0no-index`, repos[i - 1]], [`${root}\0no-index`, probe]]));
+    asksOf.set(probe, pairs);
+    for (const [key, p] of pairs) asks.set(key, new Set([...(asks.get(key) ?? []), p]));
+  }
+  const hits = new Set();
+  for (const [key, paths] of asks) {
+    const [root, mode] = key.split('\0');
+    const args = ['-C', root, 'check-ignore', '-z', '--stdin', ...(mode === 'no-index' ? ['--no-index'] : [])];
+    const run = spawnSync('git', args, { input: [...paths].join('\0') + '\0', encoding: 'utf8' });
+    if (run.error || (run.status !== 0 && run.status !== 1)) {
+      throw new Error(`git check-ignore failed in ${root}: ${why(run)}`);
+    }
+    for (const p of run.stdout.split('\0')) if (p) hits.add(`${key}\0${p}`);
+  }
+  const ignored = (probe) => asksOf.get(probe).some(([key, p]) => hits.has(`${key}\0${p}`));
+  return new Set(absPaths.filter((abs) => probesOf.get(abs).some(ignored)));
 }
 
 function makePiece(project, claudeDir, kind, rel, files) {
@@ -221,12 +307,13 @@ function makePiece(project, claudeDir, kind, rel, files) {
   };
 }
 
-function collectPieces(project, claudeDir, counters) {
+function collectPieces(project, claudeDir, counters, guard) {
   const pieces = [];
   for (const [dirName, kind] of Object.entries(KINDS)) {
     const kindDir = path.join(claudeDir, dirName);
     if (!isDir(kindDir)) continue;
-    const files = listFiles(kindDir, counters);
+    if (guard(kindDir)) { counters.refused += 1; continue; }
+    const files = listFiles(kindDir, counters, guard);
     if (kind === 'skill') {
       for (const f of files.filter((x) => path.basename(x.rel) === 'SKILL.md')) {
         const skillRel = path.dirname(f.rel);
@@ -250,8 +337,8 @@ function collectPieces(project, claudeDir, counters) {
 
 const MAX_TRACKED_BYTES = 512 * 1024;
 
-// Files a family tracks. Text only, under the size cap, outside pruned and opted-out folders.
-function collectTracked(project, globs, prune, counters) {
+// Files a family tracks. Text only, under the size cap, outside pruned, opted-out and blocked folders.
+function collectTracked(project, globs, prune, counters, guard) {
   const patterns = globs.map(pathGlob);
   const pieces = [];
   const walk = (dir, rel) => {
@@ -263,7 +350,7 @@ function collectTracked(project, globs, prune, counters) {
       if (rel === '' && e.name === '.claude') continue; // .claude/ pieces are collected by kind
       const full = path.join(dir, e.name);
       const childRel = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { walk(full, childRel); continue; }
+      if (e.isDirectory()) { if (!guard(full)) walk(full, childRel); continue; }
       if (e.isSymbolicLink() || !e.isFile() || !patterns.some((re) => re.test(childRel))) continue;
       const st = fs.statSync(full);
       if (st.size > MAX_TRACKED_BYTES) { counters.tooLarge = (counters.tooLarge ?? 0) + 1; continue; }
@@ -296,9 +383,11 @@ function makeFilePiece(project, rel, file) {
 }
 
 // Hook wiring a project declares in .claude/settings.json, flattened to one entry per command.
-function readWiring(claudeDir) {
+function readWiring(claudeDir, guard) {
+  const file = path.join(claudeDir, 'settings.json');
+  if (guard(file)) return [];
   let hooks;
-  try { hooks = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8')).hooks ?? {}; } catch { return []; }
+  try { hooks = JSON.parse(fs.readFileSync(file, 'utf8')).hooks ?? {}; } catch { return []; }
   const out = [];
   for (const [event, groups] of Object.entries(hooks)) {
     for (const group of groups ?? []) {
@@ -315,7 +404,7 @@ function readMcpNames(projectDir) {
 }
 
 export function scan(config, repoRoot) {
-  const self = fs.realpathSync(repoRoot);
+  const self = realpath(repoRoot);
   const excluded = new Map(config.exclude.map((e) => [e.project, e.reason ?? 'excluded']));
   const skipRules = config.skip.map((s) => ({ re: globToRegex(s.match), reason: s.reason ?? 'skipped by config' }));
   const named = new Set(Object.values(config.families).flatMap((def) => def.sources ?? []));
@@ -333,7 +422,10 @@ export function scan(config, repoRoot) {
   // unnamed one links to as client work is still refused. Nothing else in an unnamed folder is read.
   const restricted = restrictedDirs(folders.map((p) => p.dir));
   const projects = folders.filter((p) => named.has(p.name));
-  const counters = { dangling: 0 };
+  const counters = { dangling: 0, refused: 0 };
+  // Folders no link may lead into, whichever project the link sits in.
+  const blocked = new Set(restricted);
+  for (const p of folders) if (excluded.has(p.name)) blocked.add(realpath(p.dir));
   const result = {
     pieces: [], skipped: [], excludedProjects: [], wiring: {}, mcp: {}, counters,
     restrictedCount: restricted.size,
@@ -342,22 +434,32 @@ export function scan(config, repoRoot) {
     missing: [...named].filter((name) => !folders.some((p) => p.name === name)).sort(),
   };
 
+  const toRead = [];
   for (const project of projects) {
-    const real = fs.realpathSync(project.dir);
-    if (restricted.has(real)) continue;
+    const real = realpath(project.dir);
+    if ([...restricted].some((dir) => isUnder(real, dir))) continue;
     if (fs.existsSync(path.join(project.dir, OPT_OUT))) { result.optedOutCount += 1; continue; }
     if (self === real || self.startsWith(real + path.sep)) continue; // this repo, or a folder that holds it
     if (excluded.has(project.name)) {
       result.excludedProjects.push({ project: project.name, reason: excluded.get(project.name) });
       continue;
     }
+    toRead.push({ project, real });
+  }
+  // Before any project is read: an NDA project nested at any depth inside one, and the clones its
+  // client/ folder links to, are blocked as well.
+  for (const dir of restrictedDirs(toRead.flatMap(({ real }) => nestedNdaDirs(real)))) blocked.add(dir);
+
+  for (const { project, real } of toRead) {
+    if ([...blocked].some((dir) => isUnder(real, dir))) continue; // a clone a nested NDA project links to
     const found = [];
-    for (const claudeDir of findClaudeDirs(project.dir, config.maxDepth, config.prune)) {
-      found.push(...collectPieces(project, claudeDir, counters));
-      const wiring = readWiring(claudeDir);
+    const guard = makeGuard(real, blocked);
+    for (const claudeDir of findClaudeDirs(project.dir, config.maxDepth, config.prune, guard)) {
+      found.push(...collectPieces(project, claudeDir, counters, guard));
+      const wiring = readWiring(claudeDir, guard);
       if (wiring.length) result.wiring[project.name] = [...(result.wiring[project.name] ?? []), ...wiring];
     }
-    found.push(...collectTracked(project, trackOf[project.name] ?? [], config.prune, counters));
+    found.push(...collectTracked(project, trackOf[project.name] ?? [], config.prune, counters, guard));
     const mcp = readMcpNames(project.dir);
     if (mcp.length) result.mcp[project.name] = mcp;
     const ignored = gitIgnored(project.dir, found.flatMap((p) => p.files.map((f) => f.abs)));
@@ -480,6 +582,9 @@ export function renderCatalog(families, scanResult) {
     ...scanResult.missing.map((name) => `- \`${name}\` is named in the config but was not found under the roots.`),
     ...scanResult.skipped.map((s) => `- \`${s.id}\`: ${s.reason}`),
     ...(scanResult.counters.dangling ? [`- ${scanResult.counters.dangling} dangling symlink(s)`] : []),
+    ...(scanResult.counters.refused
+      ? [`- ${scanResult.counters.refused} path(s) lead outside their project or into a folder that is never read. Not read. Names withheld.`]
+      : []),
     '',
     '## MCP servers named by projects',
     '',

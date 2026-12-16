@@ -2,8 +2,9 @@
 // for good. Two checks, both on what a change adds:
 //
 //   private terms  every term in tools/harvest/.data/banned-terms.txt (or HARVEST_PRIVATE_TERMS, one
-//                  term per line, for CI), on added lines and on commit messages. A finding names the
-//                  file and line, never the term, so a CI log cannot leak it.
+//                  term per line, for CI), on file paths, added lines and commit messages. A term is
+//                  plain text; a line that starts with re: is a regular expression. A finding names
+//                  the file and line, never the term, so a CI log cannot leak it.
 //   copied prose   a run of COPY_WORDS words that a Markdown file shares with a private source
 //                  snapshot under tools/harvest/.data/sources/. Text lifted from a private project can
 //                  carry its facts even when no name in it is private. Runs only where the snapshots
@@ -35,13 +36,50 @@ export function dataDir(repo) {
   return fs.existsSync(main) ? main : null;
 }
 
-export function loadTerms(repo, env = process.env) {
+// With HARVEST_REQUIRE_TERMS=1 (CI) the list comes only from HARVEST_PRIVATE_TERMS. A data folder
+// in the checkout is never read then: a pull request could commit one, or a link to one, and bring
+// its own list.
+function termsText(repo, env) {
+  if (env.HARVEST_REQUIRE_TERMS === '1') return env.HARVEST_PRIVATE_TERMS ?? '';
   const data = dataDir(repo);
   const file = data && path.join(data, 'banned-terms.txt');
-  const text = file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : env.HARVEST_PRIVATE_TERMS ?? '';
-  const terms = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  return terms.length ? new RegExp(terms.join('|'), 'i') : null;
+  return file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : env.HARVEST_PRIVATE_TERMS ?? '';
 }
+
+// One term per line. `text:` marks plain text and `re:` a regular expression. An unprefixed line is
+// plain text, unless it holds regex syntax: then what it means is unclear, and the check stops
+// rather than guess. Every error names the line number only, never the term.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const REGEX_SYNTAX = /[\\[\]()|*+?{}^$]/;
+
+// Returns a matcher with test(text), or null when there are no terms. Each term stays its own
+// RegExp: joined, two terms could clash (a named group twice) and the error would quote both.
+export function loadTerms(repo, env = process.env) {
+  const patterns = [];
+  termsText(repo, env).split('\n').forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    let source;
+    if (line.startsWith('re:')) source = line.slice(3).trim();
+    else if (line.startsWith('text:')) source = escapeRe(line.slice(5).trim());
+    else if (REGEX_SYNTAX.test(line)) throw new Error(`private terms: line ${i + 1} has regex syntax. Prefix it with re: or text:`);
+    else source = escapeRe(line);
+    if (!source) return;
+    let re = null;
+    try { re = new RegExp(source, 'i'); } catch { /* reported below, without the error's text */ }
+    if (!re) throw new Error(`private terms: line ${i + 1} is not a valid regular expression`);
+    patterns.push(re);
+  });
+  return patterns.length ? { test: (text) => patterns.some((re) => re.test(text)) } : null;
+}
+
+// Every git call that reads a change asks for one fixed form: no colour, no external diff or
+// textconv driver, every file read as text, fixed prefixes, no rename pairing. No checkout setting
+// or attribute can then hide an added line.
+const GITQ = ['-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'color.ui=false'];
+const FORM = ['--no-color', '--no-ext-diff', '--no-textconv', '--text', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'];
+
+const unquote = (p) => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p);
 
 const ATTRIBUTION = [
   { file: /(^|\/)(plugin|marketplace)\.json$/, line: /^\s*("(author|owner)"\s*:\s*\{\s*)?"(name|email)"\s*:\s*"[^"]*"\s*\}?\s*,?\s*$/ },
@@ -51,6 +89,9 @@ const attribution = (file, text) => ATTRIBUTION.some((a) => a.file.test(file) &&
 
 // A three-dot range would also list commits only the base has: read what the tip adds.
 const tipRange = (mode) => mode.replace('...', '..');
+// Every commit of a range, a side branch's included: a line one commit adds and a later one removes
+// was still pushed. A merge is diffed against its first parent, so its resolution is read too.
+const EVERY_COMMIT = ['--diff-merges=first-parent'];
 
 // Added lines as { file, line, text }. mode: '--staged', '--tree' or a commit range.
 export function addedLines(repo, mode) {
@@ -65,17 +106,36 @@ export function addedLines(repo, mode) {
     }
     return out;
   }
-  const args = mode === '--staged' ? ['diff', '--cached', '-U0', '--no-renames'] : ['log', '-p', '-U0', '--no-renames', '--format=', '--first-parent', '-m', tipRange(mode)];
+  const args = mode === '--staged' ? [...GITQ, 'diff', '--cached', '-U0', ...FORM]
+    : [...GITQ, 'log', '-p', '-U0', ...FORM, '--format=', ...EVERY_COMMIT, tipRange(mode)];
   const out = [];
   let file = null;
   let line = 0;
+  let inHunk = false;
+  // A file header is read only between `diff --git` and the first `@@`: inside a hunk an added
+  // line that starts with "++ " is content.
   for (const text of git(repo, args).split('\n')) {
-    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6); continue; }
+    if (text.startsWith('diff --git ')) { file = null; inHunk = false; continue; }
     const hunk = /^@@ -\S+ \+(\d+)/.exec(text);
-    if (hunk) { line = Number(hunk[1]); continue; }
+    if (hunk) { line = Number(hunk[1]); inHunk = true; continue; }
+    if (!inHunk) {
+      if (text.startsWith('+++ ')) {
+        const name = unquote(text.slice(4).replace(/\t$/, ''));
+        file = name === '/dev/null' ? null : name.replace(/^b\//, '');
+      }
+      continue;
+    }
     if (file && text.startsWith('+')) { out.push({ file, line, text: text.slice(1) }); line += 1; }
   }
   return out;
+}
+
+// Paths a change adds or keeps: the tracked files, the staged ones, or those each commit touches.
+export function changedPaths(repo, mode) {
+  const list = mode === '--tree' ? git(repo, ['ls-files', '-z'])
+    : mode === '--staged' ? git(repo, [...GITQ, 'diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=d'])
+      : git(repo, [...GITQ, 'log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=d', ...EVERY_COMMIT, tipRange(mode)]);
+  return [...new Set(list.split('\0').map((p) => p.replace(/^\n+/, '')).filter(Boolean))];
 }
 
 export function messages(repo, mode) {
@@ -86,8 +146,17 @@ export function messages(repo, mode) {
 
 export function scanTerms(repo, mode, terms) {
   const findings = [];
+  // A path can hold a term too, even across a folder boundary. No part of such a path is printed,
+  // only a number: the order `git diff --name-only` (or `git ls-files`) lists the paths in.
+  const labels = new Map();
+  const safe = (p) => {
+    if (!terms.test(p)) return p;
+    if (!labels.has(p)) labels.set(p, labels.size + 1);
+    return `[path ${labels.get(p)}]`;
+  };
+  for (const p of changedPaths(repo, mode)) if (terms.test(p)) findings.push(`${safe(p)}: private term in file path`);
   for (const r of addedLines(repo, mode)) {
-    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${r.file}:${r.line}: private term`);
+    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${safe(r.file)}:${r.line}: private term`);
   }
   for (const m of messages(repo, mode)) if (terms.test(m.body)) findings.push(`commit ${m.sha} message: private term`);
   return findings;
@@ -187,7 +256,8 @@ export function acceptCopies(repo, data) {
 export function checkPublic(repo, mode, { env = process.env } = {}) {
   const lines = [];
   let status = 0;
-  const terms = loadTerms(repo, env);
+  let terms;
+  try { terms = loadTerms(repo, env); } catch (error) { return { status: 2, lines: [error.message] }; }
   if (terms) {
     const found = scanTerms(repo, mode, terms);
     lines.push(...found);

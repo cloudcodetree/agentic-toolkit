@@ -130,6 +130,125 @@ test('a folder that holds a .no-harvest file is never read, at the project root 
   assert.match(fx.read('tools/harvest/.data/CATALOG.md'), /1 named folder\(s\) hold a `\.no-harvest` file/);
 });
 
+test('a .no-harvest file inside a .claude folder keeps the whole folder unread', () => {
+  const fx = fixture({ families: each('named') });
+  fx.put('named/.claude/.no-harvest', '');
+  fx.put('named/.claude/agents/hidden.md', agent('hidden'));
+  fx.put('named/.claude/settings.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'zzwired' }] }] } }));
+  fx.put('named/.agents/agents/ok.md', agent('ok'));
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.deepEqual(scanResult.wiring, {});
+  assert.doesNotMatch(fx.written(), /hidden|zzwired/);
+});
+
+test('a .no-harvest file in a folder under .claude keeps that folder unread', () => {
+  const fx = fixture({ families: each('named') });
+  fx.put('named/.claude/skills/open-skill/SKILL.md', '---\nname: open-skill\n---\n');
+  fx.put('named/.claude/skills/privskill/.no-harvest', '');
+  fx.put('named/.claude/skills/privskill/SKILL.md', '---\nname: privskill\n---\n');
+  fx.put('named/.claude/agents/team/.no-harvest', '');
+  fx.put('named/.claude/agents/team/zzteam.md', agent('zzteam'));
+  fx.put('named/.claude/hooks/.no-harvest', '');
+  fx.put('named/.claude/hooks/zzguard.sh', '#!/bin/sh\n');
+
+  const { families } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:skill/open-skill']);
+  assert.doesNotMatch(fx.written(), /privskill|zzteam|zzguard/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/named/skills/privskill'));
+});
+
+// A link to every kind of folder the scan must never read. Each one is refused and only counted.
+function linkFixture() {
+  const fx = fixture({ families: each('named', 'closed'), exclude: [{ project: 'closed', reason: 'private' }] });
+  fx.put('named/.claude/agents/ok.md', agent('ok'));
+  const link = (target, rel) => {
+    fs.mkdirSync(path.dirname(path.join(fx.root, rel)), { recursive: true });
+    fs.symlinkSync(path.join(fx.root, target), path.join(fx.root, rel));
+  };
+  return { ...fx, link };
+}
+
+test('a symlink into a project under an NDA marker is refused', () => {
+  const fx = linkFixture();
+  fx.put('ndaproj/.claude/nda/denylist.txt', 'acme\n');
+  fx.put('ndaproj/.claude/skills/clientskill/SKILL.md', '---\nname: clientskill\n---\n');
+  fx.link('ndaproj/.claude/skills/clientskill', 'named/.claude/skills/linked');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /ndaproj|clientskill|linked/);
+  assert.match(fx.read('tools/harvest/.data/CATALOG.md'), /1 path\(s\) lead outside their project or into a folder that is never read/);
+});
+
+test('a symlink to a file outside the named project is refused', () => {
+  const fx = linkFixture();
+  fx.put('elsewhere/zzshared.md', agent('zzshared'));
+  fx.link('elsewhere/zzshared.md', 'named/.claude/agents/zzshared.md');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzshared|elsewhere/);
+});
+
+test('a symlink into an excluded project is refused', () => {
+  const fx = linkFixture();
+  fx.put('closed/.claude/agents/zzclosed.md', agent('zzclosed'));
+  fx.link('closed/.claude/agents', 'named/.claude/agents/borrowed');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzclosed|borrowed/);
+});
+
+test('a symlink into an opted-out folder of the same project is refused', () => {
+  const fx = linkFixture();
+  fx.put('named/vault/.no-harvest', '');
+  fx.put('named/vault/zzvaulted.md', agent('zzvaulted'));
+  fx.link('named/vault/zzvaulted.md', 'named/.claude/agents/zzvaulted.md');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzvaulted/);
+});
+
+test('a client clone written in another case is still refused', (t) => {
+  const fx = linkFixture();
+  fx.put('named/vendor/zzclient.md', agent('zzclient'));
+  if (!fs.existsSync(path.join(fx.root, 'named/VENDOR'))) {
+    t.skip('case-sensitive filesystem: a path in another case is another folder');
+    return;
+  }
+  fx.put('engagement/.claude/nda/denylist.txt', 'acme\n');
+  fs.mkdirSync(path.join(fx.root, 'engagement/client'));
+  fs.symlinkSync(path.join(fx.root, 'named/VENDOR'), path.join(fx.root, 'engagement/client/app'));
+  fx.link('named/vendor/zzclient.md', 'named/.claude/agents/zzclient.md');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzclient/);
+});
+
+test('an NDA project nested inside a named project is never read, and neither is its client clone', () => {
+  const fx = linkFixture();
+  fx.put('named/work/.claude/nda/denylist.txt', 'acme\n');
+  fx.put('named/work/.claude/agents/zzleak.md', agent('zzleak'));
+  fx.put('named/clone/.claude/agents/zztheirs.md', agent('zztheirs'));
+  fs.mkdirSync(path.join(fx.root, 'named/work/client'));
+  fs.symlinkSync(path.join(fx.root, 'named/clone'), path.join(fx.root, 'named/work/client/app'));
+  fx.link('named/clone/.claude/agents/zztheirs.md', 'named/.claude/agents/zzlinked.md');
+
+  const { families } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.doesNotMatch(fx.written(), /zzleak|zztheirs|zzlinked/);
+});
+
 test('a project under an NDA marker is never read, and neither is the clone it links to', () => {
   const fx = fixture({ families: each('open', 'secret-client-work', 'client-clone') });
   fx.put('open/.claude/agents/ok.md', agent('ok'));
@@ -181,6 +300,119 @@ test('excluded projects, skip rules, gitignored files and secrets are left out a
   assert.equal(reasons['open:skill/vendor-thing'], 'third-party');
   assert.deepEqual(scanResult.excludedProjects, [{ project: 'private', reason: 'private material' }]);
   assert.ok(!fx.exists('tools/harvest/.data/sources/private'));
+});
+
+// A git project with one gitignored agent. When git cannot answer, the scan must stop, not
+// snapshot the ignored file.
+function ignoredFixture() {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.claude/agents/local.md', agent('local'));
+  fx.put('open/.gitignore', '.claude/agents/local.md\n');
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+  return fx;
+}
+
+function withPath(dir, fn) {
+  const old = process.env.PATH;
+  process.env.PATH = dir;
+  try { return fn(); } finally { process.env.PATH = old; }
+}
+
+test('the scan stops when git is missing from PATH', () => {
+  const fx = ignoredFixture();
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'nogit-'));
+  assert.throws(() => withPath(empty, () => runScan(fx.repo)), /git/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('the scan stops when a project has a corrupt .git', () => {
+  const fx = ignoredFixture();
+  fs.writeFileSync(path.join(fx.root, 'open/.git/HEAD'), 'not a ref\n');
+  assert.throws(() => runScan(fx.repo), /git/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('the scan stops when git check-ignore fails', () => {
+  const fx = ignoredFixture();
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fakegit-'));
+  fs.writeFileSync(path.join(bin, 'git'), [
+    '#!/bin/sh',
+    'for a in "$@"; do [ "$a" = check-ignore ] && { echo "fatal: simulated failure" >&2; exit 128; }; done',
+    `exec "${realGit}" "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+  assert.throws(() => withPath(bin, () => runScan(fx.repo)), /git check-ignore failed/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('the scan stops when a project links into a repo whose .git is corrupt', () => {
+  const fx = fixture({ families: each('open') });
+  const outside = path.join(path.dirname(fx.root), 'outside-repo');
+  fs.mkdirSync(path.join(outside, 'sub/.claude/agents'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'sub/.claude/agents/ok.md'), agent('ok'));
+  fs.writeFileSync(path.join(outside, 'sub/.claude/agents/local.md'), agent('local'));
+  fs.writeFileSync(path.join(outside, '.gitignore'), 'sub/.claude/agents/local.md\n');
+  spawnSync('git', ['init', '-q', outside]);
+  fs.writeFileSync(path.join(outside, '.git/HEAD'), 'not a ref\n');
+  fs.symlinkSync(path.join(outside, 'sub'), path.join(fx.root, 'open'));
+  assert.throws(() => runScan(fx.repo), /git/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('a file gitignored by a repo nested in a non-git project is left out', () => {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/sub/.claude/agents/local.md', agent('local'));
+  fx.put('open/sub/.gitignore', '.claude/agents/local.md\n');
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open/sub')]);
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+  assert.deepEqual(scanResult.skipped, [{ id: 'open:agent/local', reason: 'gitignored in its source repo' }]);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open/agents/local.md'));
+});
+
+test('a nested repo that an outer repo gitignores is left out', () => {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.gitignore', '/nested/\n');
+  fx.put('open/nested/.claude/agents/zzinner.md', agent('zzinner'));
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open/nested')]);
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+  assert.deepEqual(scanResult.skipped, [{ id: 'open:agent/zzinner', reason: 'gitignored in its source repo' }]);
+  assert.doesNotMatch(fs.readFileSync(path.join(fx.repo, 'tools/harvest/.data/inventory.json'), 'utf8'), /zzinner\.md/);
+});
+
+for (const [pattern, file] of [['nested/*', 'zzinner.md'], ['*-local.md', 'zzinner-local.md']]) {
+  test(`an outer repo's "${pattern}" ignores a file inside a nested repo`, () => {
+    const fx = fixture({ families: each('open') });
+    fx.put('open/.claude/agents/ok.md', agent('ok'));
+    fx.put('open/.gitignore', `${pattern}\n`);
+    fx.put(`open/nested/.claude/agents/${file}`, agent('zzinner'));
+    spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+    spawnSync('git', ['init', '-q', path.join(fx.root, 'open/nested')]);
+
+    const { families, scanResult } = runScan(fx.repo);
+    assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+    assert.deepEqual(scanResult.skipped.map((s) => s.reason), ['gitignored in its source repo']);
+  });
+}
+
+test('a gitignored file with a non-ASCII name is left out', () => {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.claude/agents/café-local.md', agent('café-local'));
+  fx.put('open/.gitignore', '*-local.md\n');
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+  assert.deepEqual(scanResult.skipped, [{ id: 'open:agent/café-local', reason: 'gitignored in its source repo' }]);
 });
 
 test('the gitignore check still works when a folder is a symlink', () => {
