@@ -130,6 +130,93 @@ test('a folder that holds a .no-harvest file is never read, at the project root 
   assert.match(fx.read('tools/harvest/.data/CATALOG.md'), /1 named folder\(s\) hold a `\.no-harvest` file/);
 });
 
+test('a .no-harvest file inside a .claude folder keeps the whole folder unread', () => {
+  const fx = fixture({ families: each('named') });
+  fx.put('named/.claude/.no-harvest', '');
+  fx.put('named/.claude/agents/hidden.md', agent('hidden'));
+  fx.put('named/.claude/settings.json', JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'zzwired' }] }] } }));
+  fx.put('named/.agents/agents/ok.md', agent('ok'));
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.deepEqual(scanResult.wiring, {});
+  assert.doesNotMatch(fx.written(), /hidden|zzwired/);
+});
+
+test('a .no-harvest file in a folder under .claude keeps that folder unread', () => {
+  const fx = fixture({ families: each('named') });
+  fx.put('named/.claude/skills/open-skill/SKILL.md', '---\nname: open-skill\n---\n');
+  fx.put('named/.claude/skills/privskill/.no-harvest', '');
+  fx.put('named/.claude/skills/privskill/SKILL.md', '---\nname: privskill\n---\n');
+  fx.put('named/.claude/agents/team/.no-harvest', '');
+  fx.put('named/.claude/agents/team/zzteam.md', agent('zzteam'));
+  fx.put('named/.claude/hooks/.no-harvest', '');
+  fx.put('named/.claude/hooks/zzguard.sh', '#!/bin/sh\n');
+
+  const { families } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:skill/open-skill']);
+  assert.doesNotMatch(fx.written(), /privskill|zzteam|zzguard/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/named/skills/privskill'));
+});
+
+// A link to every kind of folder the scan must never read. Each one is refused and only counted.
+function linkFixture() {
+  const fx = fixture({ families: each('named', 'closed'), exclude: [{ project: 'closed', reason: 'private' }] });
+  fx.put('named/.claude/agents/ok.md', agent('ok'));
+  const link = (target, rel) => {
+    fs.mkdirSync(path.dirname(path.join(fx.root, rel)), { recursive: true });
+    fs.symlinkSync(path.join(fx.root, target), path.join(fx.root, rel));
+  };
+  return { ...fx, link };
+}
+
+test('a symlink into a project under an NDA marker is refused', () => {
+  const fx = linkFixture();
+  fx.put('ndaproj/.claude/nda/denylist.txt', 'acme\n');
+  fx.put('ndaproj/.claude/skills/clientskill/SKILL.md', '---\nname: clientskill\n---\n');
+  fx.link('ndaproj/.claude/skills/clientskill', 'named/.claude/skills/linked');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /ndaproj|clientskill|linked/);
+  assert.match(fx.read('tools/harvest/.data/CATALOG.md'), /1 path\(s\) lead outside their project or into a folder that is never read/);
+});
+
+test('a symlink to a file outside the named project is refused', () => {
+  const fx = linkFixture();
+  fx.put('elsewhere/zzshared.md', agent('zzshared'));
+  fx.link('elsewhere/zzshared.md', 'named/.claude/agents/zzshared.md');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzshared|elsewhere/);
+});
+
+test('a symlink into an excluded project is refused', () => {
+  const fx = linkFixture();
+  fx.put('closed/.claude/agents/zzclosed.md', agent('zzclosed'));
+  fx.link('closed/.claude/agents', 'named/.claude/agents/borrowed');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzclosed|borrowed/);
+});
+
+test('a symlink into an opted-out folder of the same project is refused', () => {
+  const fx = linkFixture();
+  fx.put('named/vault/.no-harvest', '');
+  fx.put('named/vault/zzvaulted.md', agent('zzvaulted'));
+  fx.link('named/vault/zzvaulted.md', 'named/.claude/agents/zzvaulted.md');
+
+  const { families, scanResult } = runScan(fx.repo);
+  assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['named:agent/ok']);
+  assert.equal(scanResult.counters.refused, 1);
+  assert.doesNotMatch(fx.written(), /zzvaulted/);
+});
+
 test('a project under an NDA marker is never read, and neither is the clone it links to', () => {
   const fx = fixture({ families: each('open', 'secret-client-work', 'client-clone') });
   fx.put('open/.claude/agents/ok.md', agent('ok'));

@@ -138,23 +138,48 @@ function findClaudeDirs(projectDir, maxDepth, prune) {
     for (const e of entries) {
       if (!e.isDirectory() || prune.includes(e.name)) continue;
       const full = path.join(dir, e.name);
-      if (e.name === '.claude' || e.name === '.agents') found.push(full);
-      else if (depth < maxDepth) walk(full, depth + 1);
+      if (e.name === '.claude' || e.name === '.agents') {
+        if (!fs.existsSync(path.join(full, OPT_OUT))) found.push(full); // .claude itself can opt out
+      } else if (depth < maxDepth) walk(full, depth + 1);
     }
   };
   walk(projectDir, 0);
   return found;
 }
 
-// Every file under dir, following symlinks. Dangling links are counted, not returned.
-function listFiles(dir, counters) {
+const isUnder = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+
+// A link can lead anywhere, so every path is judged by where it really is. The guard returns true
+// when the real path is outside the project, under a blocked folder (an NDA project, the clones it
+// links to, an excluded project), or below a folder of the project that opts out or carries an
+// NDA marker. A dangling path returns false: the caller counts it.
+function makeGuard(projectReal, blocked) {
+  return (full) => {
+    let real;
+    try { real = fs.realpathSync(full); } catch { return false; }
+    if (!isUnder(real, projectReal)) return true;
+    if ([...blocked].some((dir) => isUnder(real, dir))) return true;
+    for (let d = real; isUnder(d, projectReal); d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, OPT_OUT)) || isDir(path.join(d, '.claude', 'nda'))) return true;
+      if (d === projectReal) break;
+    }
+    return false;
+  };
+}
+
+// Every file under dir, following symlinks that stay inside the project. A folder that holds
+// .no-harvest is skipped. Dangling and refused links are counted, not returned.
+function listFiles(dir, counters, guard) {
   const out = [];
   const walk = (d) => {
-    for (const name of fs.readdirSync(d).sort()) {
+    const names = fs.readdirSync(d);
+    if (names.includes(OPT_OUT)) return; // this folder opted out, at any depth
+    for (const name of names.sort()) {
       if (name === '.DS_Store' || name === '__pycache__') continue;
       const full = path.join(d, name);
       let st;
       try { st = fs.statSync(full); } catch { counters.dangling += 1; continue; }
+      if (guard(full)) { counters.refused += 1; continue; }
       if (st.isDirectory()) walk(full);
       else if (st.isFile()) out.push({ abs: full, rel: path.relative(dir, full), mtime: st.mtimeMs, mode: st.mode & 0o777 });
     }
@@ -221,12 +246,13 @@ function makePiece(project, claudeDir, kind, rel, files) {
   };
 }
 
-function collectPieces(project, claudeDir, counters) {
+function collectPieces(project, claudeDir, counters, guard) {
   const pieces = [];
   for (const [dirName, kind] of Object.entries(KINDS)) {
     const kindDir = path.join(claudeDir, dirName);
     if (!isDir(kindDir)) continue;
-    const files = listFiles(kindDir, counters);
+    if (guard(kindDir)) { counters.refused += 1; continue; }
+    const files = listFiles(kindDir, counters, guard);
     if (kind === 'skill') {
       for (const f of files.filter((x) => path.basename(x.rel) === 'SKILL.md')) {
         const skillRel = path.dirname(f.rel);
@@ -296,9 +322,11 @@ function makeFilePiece(project, rel, file) {
 }
 
 // Hook wiring a project declares in .claude/settings.json, flattened to one entry per command.
-function readWiring(claudeDir) {
+function readWiring(claudeDir, guard) {
+  const file = path.join(claudeDir, 'settings.json');
+  if (guard(file)) return [];
   let hooks;
-  try { hooks = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8')).hooks ?? {}; } catch { return []; }
+  try { hooks = JSON.parse(fs.readFileSync(file, 'utf8')).hooks ?? {}; } catch { return []; }
   const out = [];
   for (const [event, groups] of Object.entries(hooks)) {
     for (const group of groups ?? []) {
@@ -333,7 +361,10 @@ export function scan(config, repoRoot) {
   // unnamed one links to as client work is still refused. Nothing else in an unnamed folder is read.
   const restricted = restrictedDirs(folders.map((p) => p.dir));
   const projects = folders.filter((p) => named.has(p.name));
-  const counters = { dangling: 0 };
+  const counters = { dangling: 0, refused: 0 };
+  // Folders no link may lead into, whichever project the link sits in.
+  const blocked = new Set(restricted);
+  for (const p of folders) if (excluded.has(p.name)) blocked.add(fs.realpathSync(p.dir));
   const result = {
     pieces: [], skipped: [], excludedProjects: [], wiring: {}, mcp: {}, counters,
     restrictedCount: restricted.size,
@@ -352,9 +383,10 @@ export function scan(config, repoRoot) {
       continue;
     }
     const found = [];
+    const guard = makeGuard(real, blocked);
     for (const claudeDir of findClaudeDirs(project.dir, config.maxDepth, config.prune)) {
-      found.push(...collectPieces(project, claudeDir, counters));
-      const wiring = readWiring(claudeDir);
+      found.push(...collectPieces(project, claudeDir, counters, guard));
+      const wiring = readWiring(claudeDir, guard);
       if (wiring.length) result.wiring[project.name] = [...(result.wiring[project.name] ?? []), ...wiring];
     }
     found.push(...collectTracked(project, trackOf[project.name] ?? [], config.prune, counters));
@@ -480,6 +512,9 @@ export function renderCatalog(families, scanResult) {
     ...scanResult.missing.map((name) => `- \`${name}\` is named in the config but was not found under the roots.`),
     ...scanResult.skipped.map((s) => `- \`${s.id}\`: ${s.reason}`),
     ...(scanResult.counters.dangling ? [`- ${scanResult.counters.dangling} dangling symlink(s)`] : []),
+    ...(scanResult.counters.refused
+      ? [`- ${scanResult.counters.refused} path(s) lead outside their project or into a folder that is never read. Not read. Names withheld.`]
+      : []),
     '',
     '## MCP servers named by projects',
     '',
