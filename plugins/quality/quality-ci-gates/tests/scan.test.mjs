@@ -31,9 +31,27 @@ test('ci workflow: the checks job runs the base branch\'s command list, never th
   // A pull request that empties pre_push.commands or breaks the settings file must not get a green
   // required check for running nothing.
   const checks = jobsOf('ci-gates.yml').checks;
-  assert.match(checks, /ref: \$\{\{ github\.base_ref \|\| github\.event\.repository\.default_branch \}\}/);
+  assert.match(checks, /ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.sha \}\}/);
   assert.match(checks, /config=\.\.\/rules\/\.claude\/quality-ci-gates\.json/);
-  assert.match(checks, /gate-run" --from pre_push\.commands --allow-empty --config "\$config"/);
+  assert.match(checks, /node "\$scripts\/gate-run" "\$@"/);
+});
+
+test('ci workflow: no pull request code runs before the checks job has read the base branch\'s copy', () => {
+  // Install scripts are pull request code: they could rewrite ../rules, plant links there, or
+  // write GITHUB_ENV. So the install runs none, the choice of what to run is made before it, and
+  // the base copy is cleared and checked out again after it.
+  const checks = jobsOf('ci-gates.yml').checks;
+  const at = (re) => { const m = re.exec(checks); assert.ok(m, `the checks job has ${re}`); return m.index; };
+  const decide = at(/id: base\n/);
+  const install = at(/npm ci --ignore-scripts/);
+  const clear = at(/rm -rf "\$GITHUB_WORKSPACE\/rules"/);
+  const fresh = at(/- name: Check out the base commit's gate scripts and settings, after the install/);
+  const runs = at(/- name: Run pre_push\.commands/);
+  assert.ok(decide < install && install < clear && clear < fresh && fresh < runs, 'decide, install, clear, check out, run');
+  assert.ok(!/npm ci(?! --ignore-scripts)/.test(checks), 'every install runs no scripts');
+  assert.ok(!/--allow-empty --config/.test(checks), '--allow-empty is never passed unconditionally');
+  assert.match(checks, /\[ "\$ALLOW_EMPTY" = 1 \] && set -- "\$@" --allow-empty/);
+  assert.match(checks, /ALLOW_EMPTY: \$\{\{ steps\.base\.outputs\.allow_empty \}\}/);
 });
 
 const scan = (dir, ...args) => run('gate-scan', args, { cwd: dir });
