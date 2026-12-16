@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Copies the plugin's monorepo template into a project. A path segment `dot-x` becomes `.x`.
 // A file that exists is never overwritten: it is listed, and with --beside the template's version
-// is written next to it as <file>.template for a person to merge.
+// is written next to it as <file>.template for a person to merge. A destination that is a symlink,
+// or sits under a symlinked folder, is never written through: it is listed as refused, exit code 1.
 //   node copy-template.mjs <destination> [--dry-run] [--beside]
-// One line per file: `write <path>`, `exists <path>` or `beside <path>.template`. No network, no install.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+// One line per file: `write <path>`, `exists <path>`, `beside <path>.template` or `refuse <path>`.
+// No network, no install.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createFile, lexists, linkOnPath, safeWrite } from '../../../bin/lib/safe-write.mjs';
 
 export const TEMPLATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'templates', 'monorepo');
 
@@ -29,16 +32,16 @@ export function copyTemplate(destination, { dryRun = false, beside = false, temp
   for (const source of files(template)) {
     const path = targetName(relative(template, source));
     const target = join(destination, path);
-    if (!existsSync(target)) {
+    if (linkOnPath(target, destination)) plan.push({ action: 'refuse', path });
+    else if (!lexists(target)) {
       plan.push({ action: 'write', path });
-      if (!dryRun) {
-        mkdirSync(dirname(target), { recursive: true });
-        copyFileSync(source, target);
-      }
-    } else if (beside) {
+      if (!dryRun) createFile(target, readFileSync(source), { root: destination });
+    } else if (!beside) plan.push({ action: 'exists', path });
+    else if (linkOnPath(`${target}.template`, destination)) plan.push({ action: 'refuse', path: `${path}.template` });
+    else {
       plan.push({ action: 'beside', path: `${path}.template` });
-      if (!dryRun) copyFileSync(source, `${target}.template`);
-    } else plan.push({ action: 'exists', path });
+      if (!dryRun) safeWrite(`${target}.template`, readFileSync(source), { root: destination });
+    }
   }
   return plan;
 }
@@ -54,4 +57,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const { action, path } of plan) console.log(`${action.padEnd(6)} ${path}`);
   const count = (action) => plan.filter((p) => p.action === action).length;
   console.log(`[copy-template] ${count('write')} written, ${count('exists')} left as they were, ${count('beside')} written beside${args.includes('--dry-run') ? ' (dry run: nothing changed)' : ''}`);
+  if (count('refuse')) {
+    console.log(`[copy-template] ${count('refuse')} refused: a symlink is at the path or on the way to it. Remove the link and run again.`);
+    process.exitCode = 1;
+  }
 }

@@ -1,9 +1,10 @@
 // The environments table (dev, beta, prod and any others): each one's app id, name, link scheme and
 // hosts, so every environment installs beside the others with its own data and sign-in redirects.
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
+import { safeWrite } from './safe-write.mjs';
 import { openZip } from './zip.mjs';
 
 export const STAMP = '.xplat-env';
@@ -128,7 +129,7 @@ export function staleReason(dir, env, digest) {
 }
 
 export function writeStamp(dir, env, digest) {
-  writeFileSync(join(dir, STAMP), `${env}\n${digest}\n`);
+  safeWrite(join(dir, STAMP), `${env}\n${digest}\n`);
 }
 
 export function inputsFor(root, settings, dir, given) {

@@ -1,13 +1,14 @@
 // Store-readiness checks for an Android build: 16 KB page alignment of native libraries, the
 // permission allowlist, and an App Bundle held to the APK the other checks passed.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { readElf } from './binary.mjs';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
 import { checkEmbeddedConfig, loadTable } from './env.mjs';
+import { createFile } from './safe-write.mjs';
 import { openZip, storedZip } from './zip.mjs';
 
 const LIB = /^lib\/([^/]+)\/[^/]+\.so$/;
@@ -155,7 +156,7 @@ export function readPermissionSource(path) {
   const dir = mkdtempSync(join(tmpdir(), 'xplat-manifest-'));
   try {
     const apk = join(dir, 'manifest.apk');
-    writeFileSync(apk, storedZip({ 'AndroidManifest.xml': bytes }));
+    createFile(apk, storedZip({ 'AndroidManifest.xml': bytes }));
     return aapt2Permissions(apk, `the binary manifest ${path}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

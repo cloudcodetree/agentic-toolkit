@@ -2,9 +2,10 @@
 // plural forms, <tag>/overrides.json a person's corrections. `check` holds every language to the
 // English, `extract` writes the English from the code's t() and tn() calls, `literals` finds words
 // that reach the screen without passing through t().
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
+import { safeWrite } from './safe-write.mjs';
 import { sourceFiles } from './structure.mjs';
 
 const OVERRIDES = 'overrides.json';
@@ -226,7 +227,7 @@ export function writeExtraction(dir, source, english) {
   mkdirSync(folder, { recursive: true });
   for (const { path, text } of plan) {
     if (text === undefined) rmSync(path);
-    else writeFileSync(path, text);
+    else safeWrite(path, text);
   }
   return plan.map(({ change }) => change);
 }

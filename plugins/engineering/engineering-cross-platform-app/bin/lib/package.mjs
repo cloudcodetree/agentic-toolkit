@@ -1,13 +1,14 @@
 // Desktop packages: fill a packaging template with an environment's identity, and check a Linux
 // package folder or a macOS app bundle before it is signed, notarized or uploaded.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { machoArchs, readElf } from './binary.mjs';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
 import { identity, loadTable } from './env.mjs';
 import { readPlist } from './plist.mjs';
+import { createFile, lexists } from './safe-write.mjs';
 
 // What each value may hold: these land inside XML, shell strings and installer scripts.
 const SHAPES = {
@@ -84,7 +85,7 @@ function codesignEntitlements(app) {
   if (result.error || result.status !== 0 || !result.stdout.includes('<plist')) return null;
   const dir = mkdtempSync(join(tmpdir(), 'xplat-ent-'));
   try {
-    writeFileSync(join(dir, 'e.plist'), result.stdout);
+    createFile(join(dir, 'e.plist'), result.stdout);
     return readPlist(join(dir, 'e.plist'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -162,8 +163,8 @@ export async function main(argv) {
       }
       const out = fillTemplate(readFileSync(target, 'utf8'), values);
       if (options.out) {
-        if (existsSync(options.out)) throw new Error(`${options.out} exists: remove it first`);
-        writeFileSync(options.out, out, { mode: statSync(target).mode });
+        if (lexists(options.out)) throw new Error(`${options.out} exists: remove it first`);
+        createFile(options.out, out, { mode: statSync(target).mode });
       } else process.stdout.write(out);
       return 0;
     }
