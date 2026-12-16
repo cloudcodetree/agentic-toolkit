@@ -24,7 +24,7 @@ Back to the [hub](HOME.md).
 | [Engineering controls for AI-written Django multi-tenant SaaS (state as of December 2026)](research/notes/ai_built_saas_controls.md) | medium | 2026-12-06 | 5, page-level |
 | [Claude Code automation layer: GitHub Actions, automated review, scheduled and cloud agents, parallel work, cost, merge policy (state as of December 2026)](research/notes/ci_and_automation.md) | medium | 2026-12-06 | 5 |
 | [Best practices for Claude Code project instruction files (CLAUDE.md, .claude/rules/, AGENTS.md), as of December 2026](research/notes/claude_md_and_rules.md) | medium | 2026-12-06 | 5, page-level |
-| [How CodeRabbit reviews this repository's pull requests](research/notes/coderabbit_on_this_repo.md) | medium | 2026-12-16 | 3 |
+| [How CodeRabbit reviews this repository's pull requests](research/notes/coderabbit_on_this_repo.md) | medium | 2026-12-16 | 5 |
 | [Claude Code hooks, permissions and sandboxing as guardrails and quality gates (state as of 2026-12-06)](research/notes/hooks_and_guardrails.md) | medium | 2026-12-06 | 5 |
 | [Official Claude Code repository-level and user-level configuration surfaces (state as of 2026-12-06)](research/notes/official_capabilities.md) | high | 2026-12-06 | 5, page-level |
 | [Practitioner reports on Claude Code agentic workflows (HN, GitHub, long-form blogs), as of December 2026](research/notes/practitioner_reports_hn_github.md) | low | 2026-12-06 | 5, page-level |
