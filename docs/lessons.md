@@ -2,7 +2,7 @@
 kind: lessons
 owner: maintainer
 status: current
-last_verified: 2026-12-14
+last_verified: 2026-12-16
 ---
 
 # Lessons
@@ -20,6 +20,12 @@ Entry shape:
 - **Lesson:** the general rule, written so it applies next time.
 - **Changed:** the spoke, rule, check or test that now carries it, as a link.
 ```
+
+## 2026-12-16: A pull request that changes how the terms list is read needs the secret changed first
+
+- **What happened:** Pull request #7 made an unprefixed line with regex syntax stop the private-terms check. CI runs the pull request's own check code against the `HARVEST_PRIVATE_TERMS` secret, so the pull request failed until the secret was rewritten in the new format. The plan had been to merge first and update the secret after.
+- **Lesson:** CI's checks job runs the branch's code on the real secret. When a change alters the format a secret is read in, update the secret in a form both the old and the new code accept, before the pull request's CI runs.
+- **Changed:** The [decision on the terms list](decisions.md#2026-12-16-the-private-terms-list-is-plain-text-by-default-and-reaches-ci-only-as-an-actions-secret), and the format line in [CLAUDE.md's invariants](../CLAUDE.md#invariants--never-do).
 
 ## 2026-12-14: A follow-up commit cannot clear the content scan
 
