@@ -67,7 +67,7 @@ function context(res) {
 }
 
 test('downloads each result with the project fetch command and logs it', () => {
-  const dir = project(capture())
+  const dir = project(capture({ settings: ['still-model'] }))
   const out = 'Job done: https://cdn.example.test/a/one.png and https://cdn.example.test/b/two.mp4?sig=1'
   const res = run(bash(`${MATCH} still-model --prompt "x"`, out), dir)
   assert.equal(res.status, 0, res.stderr)
@@ -78,6 +78,7 @@ test('downloads each result with the project fetch command and logs it', () => {
   assert.equal(lines.length, 2)
   assert.equal(lines[0].setting, 'still-model')
   assert.equal(lines[0].url, 'https://cdn.example.test/a/one.png')
+  assert.equal(lines[1].url, 'https://cdn.example.test/b/two.mp4', 'the query string is not logged')
   assert.match(lines[0].local_path, /^out\/\d{8}_\d{6}_0\.png$/)
   assert.equal(readFileSync(join(dir, lines[0].local_path), 'utf8'), 'bytes of https://cdn.example.test/a/one.png')
   assert.match(context(res), /Saved: out\//)
@@ -293,87 +294,75 @@ test('fails open on malformed settings and non-JSON stdin', () => {
   rmSync(dir, { recursive: true })
 })
 
-// The ledger is a project file that is usually committed: a secret in the submit command must
-// never reach it. Fixtures are joined from parts so no secret-shaped string sits in this file.
+// The ledger is a project file that is usually committed, so it keeps an allowlist and never the
+// submit command. Each case hides a secret in a way that beat an earlier redaction, and the whole
+// record is searched for it. Fixtures are joined from parts so no secret-shaped string sits here.
 const KEY = ['sk', 'live', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('-')
 const JWT = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjMifQ', 'c2lnbmF0dXJlLXZhbHVl'].join('.')
-const STRAY = ['Zq8', 'Lm2Nx7Rt5Vb9Kc3Hd6Jf1Wp4Ys0Ga'].join('')
-const HEX = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c'].join('')
-const UUID = ['3f2b8c1e', '9d4a', '4b7e', 'a1c2', 'd3e4f5a6b7c8'].join('-')
 
-/** The one ledger line written for `command`. */
-function logged(command) {
-  const dir = project({ hooks: { capture: { match: MATCH } } })
+/** The one ledger line written for `command`, and its raw JSON text. */
+function logged(command, { stdout = 'url: https://cdn.example.test/x.jpg', settings = ['m1'] } = {}) {
+  const dir = project({ hooks: { capture: { match: MATCH, settings } } })
   try {
-    const res = run(bash(command, 'url: https://cdn.example.test/x.jpg'), dir)
+    const res = run(bash(command, stdout), dir)
     assert.equal(res.status, 0, res.stderr)
-    const lines = ledger(dir)
+    const text = readFileSync(join(dir, 'production/generations.jsonl'), 'utf8')
+    const lines = text.trim().split('\n')
     assert.equal(lines.length, 1)
-    return lines[0]
+    return { line: JSON.parse(lines[0]), text, context: context(res) }
   } finally { rmSync(dir, { recursive: true }) }
 }
 
-function assertHidden(line, secrets) {
-  for (const secret of secrets) {
-    assert.ok(!line.command.includes(secret), `the command holds ${secret}: ${line.command}`)
-    assert.ok(!line.setting.includes(secret), `the setting holds ${secret}`)
-  }
-}
-
-test('the ledger keeps the command but replaces flag, variable, header, URL and token secrets', () => {
-  const line = logged([
-    `GEN_API_KEY=env-value-1 ${MATCH} m1 "a red kite over hills"`,
-    `--api-key ${KEY}`, `-H "Authorization: Bearer ${JWT}"`, '--password=pw-value-2',
-    '--callback "https://user:pw-in-url@hooks.example.test/x?token=qs-value-3&size=2"',
-    `--extra ${STRAY}`, '--steps 30',
-  ].join(' '))
-  assertHidden(line, [KEY, JWT, 'pw-value-2', 'qs-value-3', 'env-value-1', 'pw-in-url', STRAY])
+test('a ledger line holds only the allowlisted fields', () => {
+  const { line } = logged(`GEN_API_KEY=${KEY} ${MATCH} m1 "a red kite" --api-key ${KEY} --steps 30`)
+  assert.deepEqual(Object.keys(line).sort(), ['local_path', 'program', 'setting', 'source', 'time', 'url'])
+  assert.equal(line.program, 'gen-tool')
   assert.equal(line.setting, 'm1')
-  assert.match(line.command, /gen-tool create m1 'a red kite over hills'/, 'the rest of the command is kept')
-  assert.match(line.command, /--api-key '\[REDACTED\]'/)
-  assert.match(line.command, /'GEN_API_KEY=\[REDACTED\]'/)
-  assert.match(line.command, /size=2/)
-  assert.match(line.command, /--steps 30/)
+  assert.equal(line.url, 'https://cdn.example.test/x.jpg')
 })
 
-test('a secret right after the matched words never reaches the setting field', () => {
-  const line = logged(`${MATCH} --token=${KEY} m1`)
-  assertHidden(line, [KEY])
-  assert.doesNotMatch(line.setting, /sk-/)
-  assertHidden(logged(`${MATCH} ${KEY} m1`), [KEY])
-})
-
-test('secret names match in dash, underscore and joined forms, wherever the name appears', () => {
-  const forms = {
-    '--api_key v-flag-1': 'v-flag-1', '--apikey v-flag-2': 'v-flag-2', '--access-token=v-flag-3': 'v-flag-3',
-    '--accesstoken v-flag-4': 'v-flag-4', 'ACCESS_TOKEN=v-env-1': 'v-env-1', 'genApiKey=v-env-2': 'v-env-2',
-    '"https://h.example.test/a?apiKey=v-qs-1&n=1"': 'v-qs-1', '"https://h.example.test/a?access-token=v-qs-2"': 'v-qs-2',
-    '-H "X-Api-Key: v-hdr-1"': 'v-hdr-1', '--header "Cookie: sid=v-hdr-2"': 'v-hdr-2', '-H "X-Session-Id: v-hdr-3"': 'v-hdr-3',
-    '-d \'{"api_key": "v-json-1", "steps": 4}\'': 'v-json-1', '-d \'{"accessToken":"v-json-2"}\'': 'v-json-2',
-    '-u user:v-user-1': 'v-user-1', '--user=user:v-user-2': 'v-user-2', '-uuser:v-user-3': 'v-user-3',
-    [`--seed-ref ${HEX}`]: HEX, [`--job ${UUID}`]: UUID,
+test('no secret reaches the ledger, however the command hides it', () => {
+  const nl = '\\\n'
+  const cases = [
+    `${MATCH} m1 --api-key ${KEY}`,
+    `${MATCH} m1 --header=Authorization:\\ Bearer\\ ${JWT}`,
+    `${MATCH} m1 -H'X-Api-Key: ${KEY}'`,
+    `${MATCH} m1 --callback=https://hooks.example.test/x?token=${KEY}`,
+    `${MATCH} m1 --data='{"api_key":"${KEY}"}'`,
+    `bash -c "${MATCH} m1 --api-key ${KEY}"`,
+    `${MATCH} m1 --note "$(printf ${KEY})"`,
+    `${MATCH} m1 --note \`printf ${KEY}\``,
+    `${MATCH} m1 --api-key ${KEY.slice(0, 9)}${nl}${KEY.slice(9)}`,
+    `${MATCH} m1 --secret-flag --api-key ${KEY}`,
+    `${MATCH} m1 -u user:${KEY}`,
+    `${MATCH} m1 --api-key "unterminated ${KEY}`,
+    `${MATCH} ${KEY} m1`,
+    `${MATCH} --token=${KEY} m1`,
+  ]
+  for (const command of cases) {
+    const { text } = logged(command)
+    assert.ok(!text.includes(KEY) && !text.includes(JWT) && !text.includes(KEY.slice(9)), `leaked by: ${command}\n${text}`)
   }
-  for (const [form, secret] of Object.entries(forms)) assertHidden(logged(`${MATCH} m1 ${form}`), [secret])
-  const kept = logged(`${MATCH} m1 --keyframe-image a.png --author Pat --design wide -d '{"steps": 4}'`)
-  assert.match(kept.command, /--keyframe-image a\.png --author Pat --design wide/)
-  assert.match(kept.command, /"steps": 4/)
 })
 
-test('shell quoting and line continuations cannot hide a value', () => {
-  assertHidden(logged(`${MATCH} m1 \\\n  --api-key \\\n  ${KEY}`), [KEY])
-  assertHidden(logged(`${MATCH} m1 --api-key "abc\\"def-secret-1"`), ['def-secret-1', 'abc'])
-  assertHidden(logged(`${MATCH} m1 --api-key 'part-one'"part-two"plain-three`), ['part-one', 'part-two', 'plain-three'])
-  assertHidden(logged(`${MATCH} m1 --password=a\\ b-secret-2`), ['b-secret-2'])
-})
-
-test('a command that does not split into shell words is not logged', () => {
-  const line = logged(`${MATCH} m1 --api-key "unterminated-secret-1`)
-  assertHidden(line, ['unterminated-secret-1'])
-  assert.match(line.command, /not logged/)
+test('the setting is logged only when the project lists it', () => {
+  assert.equal(logged(`${MATCH} m1`).line.setting, 'm1')
+  assert.equal(logged(`${MATCH} m1`, { settings: [] }).line.setting, 'unknown')
+  assert.equal(logged(`${MATCH} m2`).line.setting, 'unknown')
+  const { line, context: said } = logged(`${MATCH} ${KEY} m1`)
   assert.equal(line.setting, 'unknown')
+  assert.ok(!said.includes(KEY), 'the reminder to Claude does not name it either')
 })
 
-test('a very long submit command is cut in the ledger', () => {
-  assert.ok(logged(`${MATCH} m1 "${'word '.repeat(2000)}"`).command.length <= 2001)
+test('the result URL is logged without its user, query or fragment', () => {
+  const signed = `https://user:pw-in-url@cdn.example.test/x.jpg?sig=${KEY}&exp=1#frag`
+  const { line, text } = logged(`${MATCH} m1`, { stdout: `url: ${signed}` })
+  assert.equal(line.url, 'https://cdn.example.test/x.jpg')
+  assert.ok(!text.includes(KEY) && !text.includes('pw-in-url'))
+})
+
+test('the program is the first word after any assignments, and only a plain name', () => {
+  assert.equal(logged(`A=1 B=2 /usr/local/bin/${MATCH} m1`).line.program, 'gen-tool')
+  assert.equal(logged(`'${KEY}/x y' ${MATCH} m1`).line.program, 'unknown')
 })
 

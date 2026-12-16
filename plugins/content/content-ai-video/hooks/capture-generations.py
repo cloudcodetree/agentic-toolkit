@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shlex
+import urllib.parse
 import stat
 import subprocess
 import sys
@@ -315,11 +316,14 @@ def load_settings(project_dir):
             warn("hooks.capture.fetch must be a list of strings naming a command; downloads are off")
             fetch = None
     paths = data.get("paths") if isinstance(data.get("paths"), dict) else {}
+    listed = cap.get("settings")
+    known = {s for s in listed if isinstance(s, str) and s} if isinstance(listed, list) else set()
     return {
         "match": match.strip(),
         "dir": safe_rel(cap.get("dir"), DEFAULT_DIR),
         "fetch": fetch,
         "ledger": safe_rel(paths.get("ledger"), DEFAULT_LEDGER),
+        "known": known,
         "settings": data,
     }
 
@@ -348,94 +352,50 @@ def find_urls(text):
     return out
 
 
-# The ledger is usually committed, so the submit command is logged with its secrets replaced. The
-# command is split into shell words first, so quoting and line continuations cannot hide a value.
-REDACTED = "[REDACTED]"
-COMMAND_LIMIT = 2000
-UNPARSED = "[not logged: the command could not be split into shell words]"
-# A name is secret when, lower-cased with its separators removed, it holds one of these words,
-# or ends in one of the short ones. So api-key, api_key and apikey match, and keyframe does not.
-SECRET_WORDS = ("token", "secret", "password", "passwd", "passphrase", "credential", "apikey",
-                "accesskey", "privatekey", "authorization", "cookie", "session", "signature", "bearer")
-SECRET_ENDINGS = ("key", "auth", "pass", "pwd", "sig")
-USER_FLAGS = ("-u", "--user", "--proxy-user")
-TOKEN_SHAPES = [
-    re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"),
-    re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
-    re.compile(r"\b[0-9a-fA-F]{32,}\b"),
-]
-MIXED = re.compile(r"[A-Za-z0-9_+/=-]{24,}")
+# The ledger is usually committed, so it never holds the submit command or anything taken from it
+# freely. Each line keeps an allowlist only: the program name, the setting when it is one the
+# project lists in hooks.capture.settings, the result URL without its user, query or fragment,
+# and the local path. Every other argument is dropped, so no quoting, nesting or spelling of a
+# secret can reach the file.
+PROGRAM_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
-def secret_name(name):
-    flat = re.sub(r"[^a-z0-9]", "", name.lower())
-    return bool(flat) and (any(w in flat for w in SECRET_WORDS) or flat.endswith(SECRET_ENDINGS))
-
-
-def mixed_token(m):
-    t = m.group(0)
-    looks_generated = re.search(r"[a-z]", t) and re.search(r"[A-Z]", t) and re.search(r"\d", t)
-    return REDACTED if looks_generated else t
-
-
-def redact_text(text):
-    """Secrets inside one shell word: a URL password, query values, auth schemes, JSON values,
-    a header value, and token-shaped strings (web tokens, UUIDs, long hex, generated keys)."""
-    text = re.sub(r"(://)[^/\s@]+:[^/\s@]+@", lambda m: f"{m.group(1)}{REDACTED}@", text)
-    text = re.sub(r"([?&;])([^=&\s#]+)=([^&\s#]*)",
-                  lambda m: f"{m.group(1)}{m.group(2)}={REDACTED}" if secret_name(m.group(2)) else m.group(0), text)
-    text = re.sub(r"\b(Bearer|Basic|Token|Digest)\s+\S+", lambda m: f"{m.group(1)} {REDACTED}", text, flags=re.IGNORECASE)
-    text = re.sub(r"(\"([^\"\\]*)\"\s*:\s*)(\"(?:\\.|[^\"\\])*\"|[^,}\s]+)",
-                  lambda m: f"{m.group(1)}\"{REDACTED}\"" if secret_name(m.group(2)) else m.group(0), text)
-    text = re.sub(r"^([A-Za-z0-9-]+)(\s*:\s*)(.+)$",
-                  lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}" if secret_name(m.group(1)) else m.group(0), text)
-    for shape in TOKEN_SHAPES:
-        text = shape.sub(REDACTED, text)
-    return MIXED.sub(mixed_token, text)
-
-
-def redact_words(words):
-    out = []
-    hide_next = False
-    for word in words:
-        if hide_next:
-            out.append(REDACTED)
-            hide_next = False
-            continue
-        flag = re.match(r"^(-{1,2}[A-Za-z0-9][\w-]*)=(.*)$", word, re.DOTALL)
-        assign = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", word, re.DOTALL)
-        if flag and (secret_name(flag.group(1)) or flag.group(1) in USER_FLAGS):
-            out.append(f"{flag.group(1)}={REDACTED}")
-        elif assign and secret_name(assign.group(1)):
-            out.append(f"{assign.group(1)}={REDACTED}")
-        elif word.startswith("-u") and len(word) > 2 and not word.startswith("--"):
-            out.append(f"-u{REDACTED}")
-        elif word.startswith("-") and (secret_name(word) or word in USER_FLAGS):
-            out.append(word)
-            hide_next = True
-        else:
-            out.append(redact_text(word))
-    return out
-
-
-def redact_command(command):
-    """The command as the ledger records it, before any cut: secrets replaced, re-quoted from its
-    shell words. UNPARSED when it does not split, so nothing unchecked is written."""
-    joined = re.sub(r"\\\r?\n", " ", command.strip())
+def shell_words(command):
+    """The command's shell words, a line continuation joined with nothing as the shell does. Falls
+    back to a plain split when the quoting does not parse."""
+    joined = re.sub(r"\\\r?\n", "", command)
     try:
-        words = shlex.split(joined, posix=True)
+        return shlex.split(joined, posix=True)
     except ValueError:
-        return UNPARSED
-    return shlex.join(redact_words(words))
+        return joined.split()
 
 
-def ledger_command(redacted):
-    return redacted if len(redacted) <= COMMAND_LIMIT else redacted[:COMMAND_LIMIT] + "…"
+def program_of(command):
+    """The program the command runs, after any leading NAME=value words, or "unknown"."""
+    for word in shell_words(command):
+        if ASSIGN_RE.match(word):
+            continue
+        name = os.path.basename(word)
+        return name if PROGRAM_RE.match(name) else "unknown"
+    return "unknown"
 
 
-def setting_of(command, match):
-    m = re.search(re.escape(match) + r"\s+(\S+)", command)
-    return m.group(1).strip("'\"") if m else "unknown"
+def setting_of(command, match, known):
+    """The word right after `match`, when it is one of the `known` setting names, else "unknown"."""
+    words = shell_words(command)
+    want = match.split()
+    for i in range(len(words) - len(want)):
+        if words[i:i + len(want)] == want and words[i + len(want)] in known:
+            return words[i + len(want)]
+    return "unknown"
+
+
+def plain_url(url):
+    """The URL without its user part, query string or fragment, which can carry a signature."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
 def is_link(path):
@@ -534,9 +494,8 @@ def capture(event, started):
     if not urls:
         return 0
 
-    # The setting comes from the redacted command, so a secret right after the match is not logged.
-    redacted = redact_command(command)
-    setting = "unknown" if redacted == UNPARSED else setting_of(redacted, cfg["match"])
+    setting = setting_of(command, cfg["match"], cfg["known"])
+    program = program_of(command)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     saved, pending, late, failed = [], [], [], []
@@ -574,8 +533,8 @@ def capture(event, started):
             pending.append(url)
         if ledger_ok:
             ledger_ok = append_ledger(project_dir, cfg["ledger"], {
-                "time": now, "setting": setting, "url": url, "local_path": local,
-                "command": ledger_command(redacted), "source": "capture-hook"})
+                "time": now, "program": program, "setting": setting, "url": plain_url(url),
+                "local_path": local, "source": "capture-hook"})
 
     parts = [f"content-ai-video: {len(urls)} result(s) from {setting}."]
     parts.extend(notes)
