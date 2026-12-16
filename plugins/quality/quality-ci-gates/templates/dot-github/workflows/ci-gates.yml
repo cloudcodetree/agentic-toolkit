@@ -126,8 +126,15 @@ jobs:
             echo "allow_empty=0" >> "$GITHUB_OUTPUT"
           fi
           rm -rf rules
+      # A pull request's .npmrc could name the programs npm runs even with scripts off: refuse it.
       - name: Install, running no install scripts
-        run: if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
+        run: |
+          [ -f package-lock.json ] || exit 0
+          if [ -f .npmrc ] && grep -Eiq "^[[:space:]]*[\"']?(git|script[-_]shell|node[-_]options)[\"']?[[:space:]]*=" .npmrc; then
+            echo "refused: .npmrc sets git, script-shell or node-options, which choose the programs npm runs. Remove that line from .npmrc."
+            exit 1
+          fi
+          npm ci --ignore-scripts --no-audit --no-fund --git="$(command -v git)"
       - name: Clear the base copy's folder
         working-directory: ${{ github.workspace }}
         run: rm -rf "$GITHUB_WORKSPACE/rules"

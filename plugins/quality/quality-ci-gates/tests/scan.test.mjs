@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fake, git, put, repo, run, tempDir, TEMPLATES } from './helpers.mjs';
+import { spawnSync } from 'node:child_process';
+import { fake, git, put, repo, run, standIns, tempDir, TEMPLATES } from './helpers.mjs';
 
 /** The jobs of a workflow template, by name, each as its own block of text. */
 function jobsOf(file) {
@@ -52,6 +53,41 @@ test('ci workflow: no pull request code runs before the checks job has read the 
   assert.ok(!/--allow-empty --config/.test(checks), '--allow-empty is never passed unconditionally');
   assert.match(checks, /\[ "\$ALLOW_EMPTY" = 1 \] && set -- "\$@" --allow-empty/);
   assert.match(checks, /ALLOW_EMPTY: \$\{\{ steps\.base\.outputs\.allow_empty \}\}/);
+});
+
+/** The shell of a step's `run: |` block in a job, by the step's name. */
+function runBlock(job, step) {
+  const lines = job.slice(job.indexOf(`- name: ${step}`)).split('\n');
+  const at = lines.findIndex((l) => /^\s+run: \|$/.test(l));
+  assert.ok(at > 0, `the ${step} step has a run block`);
+  const indent = lines[at + 1].match(/^\s*/)[0];
+  const body = [];
+  for (const l of lines.slice(at + 1)) { if (l.trim() && !l.startsWith(indent)) break; body.push(l.slice(indent.length)); }
+  return body.join('\n');
+}
+
+test('ci workflow: the install refuses a .npmrc that picks what npm runs, and names git itself', () => {
+  const script = runBlock(jobsOf('ci-gates.yml').checks, 'Install, running no install scripts');
+  const log = path.join(tempDir(), 'npm-args');
+  const bin = standIns({ npm: `echo "$@" > ${log}` });
+  const install = (npmrc) => {
+    const dir = tempDir();
+    writeFileSync(path.join(dir, 'package-lock.json'), '{}\n');
+    if (npmrc !== null) writeFileSync(path.join(dir, '.npmrc'), npmrc);
+    return spawnSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` }, encoding: 'utf8' });
+  };
+  for (const bad of ['script-shell=/tmp/x\n', 'registry=https://registry.example.com/\n  GIT = ./evil\n', 'node_options=--require ./x.js\n', '"git"=./evil\n']) {
+    const r = install(bad);
+    assert.equal(r.status, 1, `${bad}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /refused: \.npmrc sets git, script-shell or node-options/);
+  }
+  assert.ok(!existsSync(log), 'npm never ran for a refused .npmrc');
+  for (const fine of [null, 'registry=https://registry.example.com/\n']) {
+    const r = install(fine);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    const args = readFileSync(log, 'utf8');
+    assert.match(args, /^ci --ignore-scripts .*--git=\/\S*git$/m);
+  }
 });
 
 const scan = (dir, ...args) => run('gate-scan', args, { cwd: dir });
@@ -276,6 +312,23 @@ test('content: a symlink committed at a forbidden folder\'s own path is refused'
   const r = scan(dir, `${base}..HEAD`, '--only', 'content');
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /tools\/private: this path may not be committed/);
+});
+
+test('content: a symlink at any folder above a forbidden one is refused when each is listed bare', () => {
+  // A link at tools or tools/harvest swaps tools/harvest/.data as surely as a link at .data itself.
+  const forbidden_paths = ['tools', 'tools/harvest', 'tools/harvest/.data', 'tools/harvest/.data/*'];
+  for (const [link, target] of [['tools', 'elsewhere'], ['tools/harvest', '../elsewhere/harvest']]) {
+    const dir = repo({ config: { content: { forbidden_paths } } });
+    const base = git(dir, 'rev-parse', 'HEAD');
+    put(dir, 'elsewhere/harvest/.data/banned-terms.txt', 'dummy\n');
+    mkdirSync(path.dirname(path.join(dir, link)), { recursive: true });
+    symlinkSync(target, path.join(dir, link));
+    git(dir, 'add', 'elsewhere', link);
+    git(dir, 'commit', '-q', '-m', 'swap');
+    const r = scan(dir, `${base}..HEAD`, '--only', 'content');
+    assert.equal(r.code, 1, `${link}: ${r.out}`);
+    assert.match(r.out, new RegExp(`${link.replace('/', '\\/')}: this path may not be committed`));
+  }
 });
 
 test('content: a change to the gate settings is announced', () => {
