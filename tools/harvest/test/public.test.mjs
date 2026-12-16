@@ -15,7 +15,7 @@ function git(dir, ...args) {
 }
 
 // A throwaway checkout with a private data folder: a terms list and one source snapshot.
-function fixture({ terms = `# private\n${TERM}\nJane Q\\. Owner\n`, source = true } = {}) {
+function fixture({ terms = `# private\n${TERM}\nJane Q. Owner\n`, source = true } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'public-')));
   const repo = path.join(dir, 'repo');
   fs.mkdirSync(repo);
@@ -115,6 +115,65 @@ test('when the list is required, terms come only from the environment, never fro
   assert.equal(r.status, 1, r.lines.join('\n'));
   assert.ok(r.lines.includes('a.txt:1: private term'));
   assert.equal(checkPublic(fx.repo, '--staged', { env: { HARVEST_REQUIRE_TERMS: '1' } }).status, 2);
+});
+
+const termLines = (r) => r.lines.filter((l) => l.includes('private term')).sort();
+
+test('each term is matched as plain text unless it starts with re:', () => {
+  const fx = fixture({ terms: 'zz.corp\nc++\nre:zz[0-9]+tag\n', source: false });
+  fx.put('a.txt', 'zzXcorp is fine\na c++ helper\nthe ZZ.CORP office\nzz42tag\nzztag\n');
+  git(fx.repo, 'add', '-A');
+  const r = checkPublic(fx.repo, '--staged', { env: {} });
+  assert.deepEqual(termLines(r), ['a.txt:2: private term', 'a.txt:3: private term', 'a.txt:4: private term']);
+});
+
+test('an added line that starts with "++ " is read as content, not as a file header', () => {
+  const fx = fixture({ source: false });
+  fx.put('a.txt', `ok\n++ ${TERM} here\n${TERM} again\n`);
+  git(fx.repo, 'add', '-A');
+  const r = checkPublic(fx.repo, '--staged', { env: {} });
+  assert.deepEqual(termLines(r), ['a.txt:2: private term', 'a.txt:3: private term']);
+});
+
+test('a private term in a file path is refused, and the path is printed with the term masked', () => {
+  const fx = fixture({ source: false });
+  const base = git(fx.repo, 'rev-parse', 'HEAD');
+  fx.put(`docs/${TERM}-notes.md`, '');
+  git(fx.repo, 'add', '-A');
+  const staged = checkPublic(fx.repo, '--staged', { env: {} });
+  assert.deepEqual(termLines(staged), ['docs/***-notes.md: private term in file path']);
+  git(fx.repo, 'commit', '-q', '-m', 'notes');
+  assert.deepEqual(termLines(checkPublic(fx.repo, `${base}..HEAD`, { env: {} })), ['docs/***-notes.md: private term in file path']);
+  assert.deepEqual(termLines(checkPublic(fx.repo, '--tree', { env: {} })), ['docs/***-notes.md: private term in file path']);
+  assert.doesNotMatch(staged.lines.join('\n'), new RegExp(TERM, 'i'));
+});
+
+// Checkout settings that change how git prints a diff must not hide an added line.
+function hiddenBy(setup) {
+  const fx = fixture({ source: false });
+  setup(fx);
+  fx.put('a.txt', `${TERM}\n`);
+  git(fx.repo, 'add', '-A');
+  return termLines(checkPublic(fx.repo, '--staged', { env: {} }));
+}
+
+test('color.diff=always does not hide added lines', () => {
+  assert.deepEqual(hiddenBy((fx) => { git(fx.repo, 'config', 'color.ui', 'always'); git(fx.repo, 'config', 'color.diff', 'always'); }), ['a.txt:1: private term']);
+});
+
+test('a -diff attribute does not hide added lines', () => {
+  assert.deepEqual(hiddenBy((fx) => fx.put('.gitattributes', '*.txt -diff\n')), ['a.txt:1: private term']);
+});
+
+test('a textconv driver does not hide added lines', () => {
+  assert.deepEqual(hiddenBy((fx) => {
+    fx.put('.gitattributes', '*.txt diff=hide\n');
+    git(fx.repo, 'config', 'diff.hide.textconv', 'true');
+  }), ['a.txt:1: private term']);
+});
+
+test('an external diff driver does not hide added lines', () => {
+  assert.deepEqual(hiddenBy((fx) => git(fx.repo, 'config', 'diff.external', 'true')), ['a.txt:1: private term']);
 });
 
 test('a worktree uses the main checkout\'s private data', () => {

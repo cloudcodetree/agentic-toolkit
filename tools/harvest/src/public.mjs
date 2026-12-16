@@ -2,8 +2,9 @@
 // for good. Two checks, both on what a change adds:
 //
 //   private terms  every term in tools/harvest/.data/banned-terms.txt (or HARVEST_PRIVATE_TERMS, one
-//                  term per line, for CI), on added lines and on commit messages. A finding names the
-//                  file and line, never the term, so a CI log cannot leak it.
+//                  term per line, for CI), on file paths, added lines and commit messages. A term is
+//                  plain text; a line that starts with re: is a regular expression. A finding names
+//                  the file and line, never the term, so a CI log cannot leak it.
 //   copied prose   a run of COPY_WORDS words that a Markdown file shares with a private source
 //                  snapshot under tools/harvest/.data/sources/. Text lifted from a private project can
 //                  carry its facts even when no name in it is private. Runs only where the snapshots
@@ -47,9 +48,21 @@ function termsText(repo, env) {
 
 export function loadTerms(repo, env = process.env) {
   const text = termsText(repo, env);
-  const terms = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  return terms.length ? new RegExp(terms.join('|'), 'i') : null;
+  const terms = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    .map((l) => (l.startsWith('re:') ? l.slice(3).trim() : escapeRe(l))).filter(Boolean);
+  return terms.length ? new RegExp(terms.map((t) => `(?:${t})`).join('|'), 'i') : null;
 }
+
+// A term is plain text. A line that starts with re: is a regular expression.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Every git call that reads a change asks for one fixed form: no colour, no external diff or
+// textconv driver, every file read as text, fixed prefixes, no rename pairing. No checkout setting
+// or attribute can then hide an added line.
+const GITQ = ['-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'color.ui=false'];
+const FORM = ['--no-color', '--no-ext-diff', '--no-textconv', '--text', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/'];
+
+const unquote = (p) => (p.startsWith('"') && p.endsWith('"') ? p.slice(1, -1) : p);
 
 const ATTRIBUTION = [
   { file: /(^|\/)(plugin|marketplace)\.json$/, line: /^\s*("(author|owner)"\s*:\s*\{\s*)?"(name|email)"\s*:\s*"[^"]*"\s*\}?\s*,?\s*$/ },
@@ -73,17 +86,36 @@ export function addedLines(repo, mode) {
     }
     return out;
   }
-  const args = mode === '--staged' ? ['diff', '--cached', '-U0', '--no-renames'] : ['log', '-p', '-U0', '--no-renames', '--format=', '--first-parent', '-m', tipRange(mode)];
+  const args = mode === '--staged' ? [...GITQ, 'diff', '--cached', '-U0', ...FORM]
+    : [...GITQ, 'log', '-p', '-U0', ...FORM, '--format=', '--first-parent', '-m', tipRange(mode)];
   const out = [];
   let file = null;
   let line = 0;
+  let inHunk = false;
+  // A file header is read only between `diff --git` and the first `@@`: inside a hunk an added
+  // line that starts with "++ " is content.
   for (const text of git(repo, args).split('\n')) {
-    if (text.startsWith('+++ ')) { file = text === '+++ /dev/null' ? null : text.slice(6); continue; }
+    if (text.startsWith('diff --git ')) { file = null; inHunk = false; continue; }
     const hunk = /^@@ -\S+ \+(\d+)/.exec(text);
-    if (hunk) { line = Number(hunk[1]); continue; }
+    if (hunk) { line = Number(hunk[1]); inHunk = true; continue; }
+    if (!inHunk) {
+      if (text.startsWith('+++ ')) {
+        const name = unquote(text.slice(4).replace(/\t$/, ''));
+        file = name === '/dev/null' ? null : name.replace(/^b\//, '');
+      }
+      continue;
+    }
     if (file && text.startsWith('+')) { out.push({ file, line, text: text.slice(1) }); line += 1; }
   }
   return out;
+}
+
+// Paths a change adds or keeps: the tracked files, the staged ones, or those each commit touches.
+export function changedPaths(repo, mode) {
+  const list = mode === '--tree' ? git(repo, ['ls-files', '-z'])
+    : mode === '--staged' ? git(repo, [...GITQ, 'diff', '--cached', '--name-only', '-z', '--no-renames', '--diff-filter=d'])
+      : git(repo, [...GITQ, 'log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=d', '--first-parent', '-m', tipRange(mode)]);
+  return [...new Set(list.split('\0').map((p) => p.replace(/^\n+/, '')).filter(Boolean))];
 }
 
 export function messages(repo, mode) {
@@ -94,8 +126,12 @@ export function messages(repo, mode) {
 
 export function scanTerms(repo, mode, terms) {
   const findings = [];
+  // A path can hold a term too: print it with every term masked, so the finding never names one.
+  const every = new RegExp(terms.source, 'gi');
+  const mask = (p) => p.replace(every, '***');
+  for (const p of changedPaths(repo, mode)) if (terms.test(p)) findings.push(`${mask(p)}: private term in file path`);
   for (const r of addedLines(repo, mode)) {
-    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${r.file}:${r.line}: private term`);
+    if (terms.test(r.text) && !attribution(r.file, r.text)) findings.push(`${mask(r.file)}:${r.line}: private term`);
   }
   for (const m of messages(repo, mode)) if (terms.test(m.body)) findings.push(`commit ${m.sha} message: private term`);
   return findings;
