@@ -13,7 +13,7 @@ import { browserMissing, loadChromium } from './playwright.mjs';
 import { CANARY_ID, readStep } from './scenario.mjs';
 import { pick } from './scenarios.mjs';
 import { safeUrl, redactUrlsIn } from './redact.mjs';
-import { refuseLinks, safeWrite, trustedRoot } from './safe-write.mjs';
+import { refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 import { refusal, startServer } from './serve.mjs';
 import { stepsLine } from './steps.mjs';
 
@@ -225,8 +225,9 @@ export async function loadStandin(config) {
 export async function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
   // The output folder is emptied and written below: refuse a link on its path before anything runs.
-  const outRoot = trustedRoot(config.root, config.outDir);
-  refuseLinks(config.outDir, outRoot);
+  // From here on only `out.dir` is used: outside the project it is the checked real path.
+  const out = trustedPlace(config.root, config.outDir);
+  refuseLinks(out.dir, out.root);
   const targetName = env.E2E_TARGET || 'local';
   const target = config.targets[targetName];
   if (!target) throw new Error(`no target ${targetName} in the settings (targets: ${Object.keys(config.targets).join(', ')})`);
@@ -242,9 +243,9 @@ export async function main(argv, env = process.env) {
   const standin = await loadStandin(config);
   const initScripts = config.initScripts.map(path => config.inE2e(path));
   for (const path of initScripts) if (!existsSync(path)) throw new Error(`the init script ${relative(config.root, path)} does not exist`);
-  refuseLinks(config.outDir, outRoot);
-  if (!argv.includes('--keep')) rmSync(config.outDir, { recursive: true, force: true });
-  mkdirSync(config.outDir, { recursive: true });
+  refuseLinks(out.dir, out.root);
+  if (!argv.includes('--keep')) rmSync(out.dir, { recursive: true, force: true });
+  mkdirSync(out.dir, { recursive: true });
 
   let server = null, baseURL = target.baseURL;
   if (target.serve) {
@@ -266,7 +267,7 @@ export async function main(argv, env = process.env) {
     throw error;
   }
   const ctx = {
-    outDir: config.outDir, root: outRoot, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
+    outDir: out.dir, root: out.root, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
     permissions: config.permissions, allow: target.allow ?? [], standin, initScripts, timeoutMs: Number(env.E2E_TIMEOUT_MS) || config.timeoutMs,
     cpuSlowdown: Number(env.E2E_CPU_SLOWDOWN) || 0, behind: behindWanted(env, process.platform, headless), filesDir: config.e2eDir,
   };
@@ -279,5 +280,5 @@ export async function main(argv, env = process.env) {
     await capped(browser.close(), CLOSE_MS);
     server?.close();
   }
-  console.log(`[e2e] ${jobs.length} runs recorded in ${relative(config.root, config.outDir)}. A finished run is not a passing run: judge it, then report.`);
+  console.log(`[e2e] ${jobs.length} runs recorded in ${relative(config.root, out.dir)}. A finished run is not a passing run: judge it, then report.`);
 }

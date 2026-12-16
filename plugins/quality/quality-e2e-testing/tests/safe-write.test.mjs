@@ -2,14 +2,15 @@
 // plants a link that points outside the project and checks the outside file is never touched.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { judge } from '../bin/lib/judge.mjs';
 import { dropMedia } from '../bin/lib/report.mjs';
 import { resultDirs } from '../bin/lib/run-dir.mjs';
 import { record } from '../bin/lib/runner.mjs';
-import { createFile, linkOnPath, safeWrite, trustedRoot } from '../bin/lib/safe-write.mjs';
+import { loadConfig } from '../bin/lib/config.mjs';
+import { createFile, linkOnPath, realDir, safeWrite, trustedPlace } from '../bin/lib/safe-write.mjs';
 import { apply, plan } from '../skills/set-up-e2e/scripts/copy-templates.mjs';
 import { PLUGIN, runBin, tempDir, writeTree } from './helpers.mjs';
 
@@ -106,12 +107,54 @@ test('e2e-report refuses a dangling symlink at report.html', () => {
 // The run folder: the runner, the judge and the report take the project root as the trusted root
 // for the default output folder, and the folder itself when it is named or set outside the project.
 
-test('trustedRoot is the project for a folder inside it, else the folder, refused when it is a link', () => {
+test('trustedPlace: the project is the root inside it; outside, the real existing ancestor', () => {
   const { project, outside } = scene();
-  assert.equal(trustedRoot(project, join(project, 'e2e/out/run')), project);
-  assert.equal(trustedRoot(project, outside), outside);
+  assert.deepEqual(trustedPlace(project, join(project, 'e2e/out/run')), { dir: join(project, 'e2e/out/run'), root: project });
+  const away = trustedPlace(project, join(outside, 'new/run'));
+  assert.equal(away.root, realpathSync.native(outside), 'the root is the deepest folder that exists, as a real path');
+  assert.equal(away.dir, join(realpathSync.native(outside), 'new/run'));
+  assert.notEqual(away.root, away.dir, 'an outside folder is never its own root');
   symlinkSync(outside, join(project, '..', 'linked-out'));
-  assert.throws(() => trustedRoot(project, join(project, '..', 'linked-out')), /symlink/);
+  assert.throws(() => trustedPlace(project, join(project, '..', 'linked-out')), /symlink/);
+  assert.throws(() => trustedPlace(project, join(project, '..', 'linked-out', 'run')), /symlink/);
+});
+
+test('realDir refuses a root-owned link that is not one of the system links', () => {
+  const stub = linkAt => {
+    const realpathSync = p => p;
+    realpathSync.native = p => (p === '/var' ? '/private/var' : p);
+    return { lstatSync: p => ({ isSymbolicLink: () => p === linkAt, uid: 0 }), realpathSync };
+  };
+  assert.throws(() => realDir('/opt/linked/run', stub('/opt/linked')), /symlink/);
+  assert.throws(() => realDir('/home/me/out/run', stub('/home/me/out')), /symlink/);
+  if (process.platform === 'darwin') assert.equal(realDir('/var/run-here', stub('/var')), '/var/run-here');
+  else assert.throws(() => realDir('/var/run-here', stub('/var')), /symlink/);
+});
+
+test('an E2E_OUT with a link among its ancestors is refused before anything is emptied', () => {
+  const { project, outside } = scene();
+  writeTree(project, { 'package.json': '{}', '.claude/quality-e2e-testing.json': {} });
+  writeTree(outside, { 'run/keep.txt': 'mine' });
+  symlinkSync(outside, join(project, '..', 'linked'));
+  const run = runBin('e2e-run', [], { cwd: project, env: { E2E_ALL: '1', E2E_OUT: join(project, '..', 'linked', 'run') } });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /symlink/);
+  assert.equal(readFileSync(join(outside, 'run/keep.txt'), 'utf8'), 'mine');
+});
+
+test('a settings-file dir that leaves the project, through a link or a case alias, is refused', () => {
+  const { project, outside } = scene();
+  writeTree(project, { 'package.json': '{}' });
+  symlinkSync(outside, join(project, 'linked'));
+  const settings = dir => writeFileSync(join(project, '.claude/quality-e2e-testing.json'), JSON.stringify({ dir }));
+  mkdirSync(join(project, '.claude'));
+  for (const dir of ['linked', 'linked/e2e', '../outside', '../OUTSIDE/e2e', outside]) {
+    settings(dir);
+    assert.throws(() => loadConfig(project, {}), /outside the project/, dir);
+  }
+  settings('tests/e2e');
+  assert.equal(loadConfig(project, {}).e2eDir, join(project, 'tests/e2e'));
+  assert.equal(loadConfig(project, { E2E_OUT: outside }).outDir, outside, 'E2E_OUT may point outside');
 });
 
 test('record refuses a scenario folder that links outside, before it removes or writes anything', async () => {

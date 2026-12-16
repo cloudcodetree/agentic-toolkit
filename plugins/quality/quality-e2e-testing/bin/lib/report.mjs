@@ -6,7 +6,7 @@ import { loadConfig } from './config.mjs';
 import { findingsOf } from './findings.mjs';
 import { trusted } from './judge.mjs';
 import { readRun } from './run-dir.mjs';
-import { linkOnPath, refuseLinks, safeWrite, trustedRoot } from './safe-write.mjs';
+import { linkOnPath, refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = value => String(value).replace(/[&<>"']/g, c => ESCAPES[c]);
@@ -125,12 +125,12 @@ export function dropMedia(paths, root) {
 /** e2e-report [run folder] */
 export function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
-  const runDir = argv.find(arg => !arg.startsWith('--')) ?? config.outDir;
-  const root = trustedRoot(config.root, runDir);
+  const named = argv.find(arg => !arg.startsWith('--')) ?? config.outDir;
+  const { dir: runDir, root } = trustedPlace(config.root, named);
   refuseLinks(runDir, root);
   const entries = readRun(runDir);
   if (!entries.length) {
-    console.log(`e2e-report: no result.json under ${runDir}. Run e2e-run first.`);
+    console.log(`e2e-report: no result.json under ${named}. Run e2e-run first.`);
     process.exitCode = 1;
     return;
   }

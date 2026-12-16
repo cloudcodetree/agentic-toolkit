@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { resultDirs } from './run-dir.mjs';
-import { refuseLinks, safeWrite, trustedRoot } from './safe-write.mjs';
+import { refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAX_REPLY = 16 * 1024 * 1024;
@@ -109,12 +109,12 @@ export async function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
   const onlyAt = argv.indexOf('--only');
   const only = onlyAt >= 0 ? new Set(String(argv[onlyAt + 1] ?? '').split(',').filter(Boolean)) : null;
-  const runDir = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--only') ?? config.outDir;
-  const root = trustedRoot(config.root, runDir);
+  const named = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--only') ?? config.outDir;
+  const { dir: runDir, root } = trustedPlace(config.root, named);
   refuseLinks(runDir, root);
   const dirs = resultDirs(runDir).filter(d => !only || only.has(d.id));
   if (!dirs.length) {
-    console.log(`e2e-judge: no result.json under ${runDir}. Run e2e-run first.`);
+    console.log(`e2e-judge: no result.json under ${named}. Run e2e-run first.`);
     process.exitCode = 1;
     return;
   }
