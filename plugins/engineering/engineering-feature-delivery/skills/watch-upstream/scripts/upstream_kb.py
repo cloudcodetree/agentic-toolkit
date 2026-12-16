@@ -16,6 +16,7 @@ import argparse
 import datetime
 import json
 import os
+from stat import S_ISLNK
 import subprocess
 import sys
 
@@ -37,7 +38,46 @@ def settings(project):
             print(f"warning: cannot read {path}: {e}. Using defaults.", file=sys.stderr)
     cfg["checkouts"] = os.path.join(project, cfg["checkouts"])
     cfg["kb"] = os.path.join(project, cfg["kb"])
+    cfg["project"] = project
     return cfg
+
+
+class LinkRefused(Exception):
+    pass
+
+
+def refuse_links(path, root):
+    """Raise LinkRefused when `path`, or a folder between `root` and it, is a symlink.
+    A path outside `root` has only itself checked."""
+    path = os.path.abspath(path)
+    rel = os.path.relpath(path, root)
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep) or os.path.isabs(rel):
+        at, parts = os.path.dirname(path), [os.path.basename(path)]
+    else:
+        at, parts = root, [p for p in rel.split(os.sep) if p and p != os.curdir]
+    for part in parts:
+        at = os.path.join(at, part)
+        try:
+            mode = os.lstat(at).st_mode
+        except FileNotFoundError:
+            return
+        if S_ISLNK(mode):
+            raise LinkRefused(f"{at} is a symlink. Refusing to write through it. Remove the link and run again.")
+
+
+def write_text(path, text, root, create_only=False):
+    """Write `text` to `path` without following a symlink: lstat every folder from `root` down,
+    create a new file exclusively, and open an existing one with O_NOFOLLOW."""
+    refuse_links(path, root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    flags = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    if create_only or not os.path.lexists(path):
+        flags |= os.O_CREAT | os.O_EXCL
+    else:
+        flags |= os.O_TRUNC
+    fd = os.open(path, flags, 0o644)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
 
 
 def git(repo, *args):
@@ -78,10 +118,8 @@ def load(path, default):
         return default
 
 
-def save(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
+def save(path, data, root):
+    write_text(path, json.dumps(data, indent=2, sort_keys=True) + "\n", root)
 
 
 def now():
@@ -101,6 +139,7 @@ def unreviewed(path, base, head):
 
 def refresh(cfg, stale_hours, fetch):
     kb = cfg["kb"]
+    refuse_links(kb, cfg["project"])
     os.makedirs(kb, exist_ok=True)
     state = load(os.path.join(kb, "state.json"), {})
     if stale_hours is not None and state.get("refreshed_at"):
@@ -154,13 +193,11 @@ def refresh(cfg, stale_hours, fetch):
     lines += sections
     if stuck:
         lines.append("## Checkouts not at their remote branch\n\n" + "\n".join(stuck) + "\n")
-    with open(os.path.join(kb, "CHANGES.md"), "w") as f:
-        f.write("\n".join(lines))
-    save(os.path.join(kb, "state.json"), {"refreshed_at": stamp, "heads": heads})
+    write_text(os.path.join(kb, "CHANGES.md"), "\n".join(lines), cfg["project"])
+    save(os.path.join(kb, "state.json"), {"refreshed_at": stamp, "heads": heads}, cfg["project"])
     opportunities = os.path.join(kb, "OPPORTUNITIES.md")
-    if not os.path.exists(opportunities):
-        with open(opportunities, "w") as f:
-            f.write(OPPORTUNITIES_HEADER)
+    if not os.path.lexists(opportunities):
+        write_text(opportunities, OPPORTUNITIES_HEADER, cfg["project"], create_only=True)
     print(f"refreshed {len(heads)} repositories, {total} unreviewed commits, {len(stuck)} warnings. "
           f"Read {os.path.join(kb, 'CHANGES.md')}")
     return 0
@@ -187,7 +224,7 @@ def acknowledge(cfg):
     if not state.get("heads"):
         print("nothing to acknowledge. Run refresh first.", file=sys.stderr)
         return 1
-    save(os.path.join(cfg["kb"], "reviewed.json"), state["heads"])
+    save(os.path.join(cfg["kb"], "reviewed.json"), state["heads"], cfg["project"])
     print(f"acknowledged {len(state['heads'])} repositories at their refreshed heads.")
     return 0
 
@@ -203,11 +240,15 @@ def main():
     sub.add_parser("acknowledge", help="mark the refreshed heads as reviewed")
     args = parser.parse_args()
     cfg = settings(os.path.abspath(args.project))
-    if args.command == "refresh":
-        return refresh(cfg, args.if_stale_hours, not args.no_fetch)
-    if args.command == "status":
-        return status(cfg)
-    return acknowledge(cfg)
+    try:
+        if args.command == "refresh":
+            return refresh(cfg, args.if_stale_hours, not args.no_fetch)
+        if args.command == "status":
+            return status(cfg)
+        return acknowledge(cfg)
+    except LinkRefused as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

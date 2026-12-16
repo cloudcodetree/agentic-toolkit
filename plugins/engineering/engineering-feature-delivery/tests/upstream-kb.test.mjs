@@ -189,3 +189,34 @@ test('an unreadable settings file warns and falls back to the defaults', { skip:
   assert.match(r.err, /^warning: cannot read .*engineering-feature-delivery\.json: .*Using defaults\./);
   assert.match(read('CHANGES.md'), /## lib /);
 });
+
+// Never write through a symlink, existing or dangling (plugins/CONVENTIONS.md).
+test('refresh and acknowledge refuse a dangling symlink in the knowledge base', { skip: SKIP }, (t) => {
+  const { project } = setup(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-kb-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(project, '.upstream-kb'));
+  fs.symlinkSync(path.join(outside, 'victim.md'), path.join(project, '.upstream-kb', 'CHANGES.md'));
+  const r = kb(project, 'refresh', '--no-fetch');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /symlink/);
+  assert.ok(!fs.existsSync(path.join(outside, 'victim.md')));
+  fs.unlinkSync(path.join(project, '.upstream-kb', 'CHANGES.md'));
+  assert.equal(kb(project, 'refresh', '--no-fetch').code, 0);
+  fs.symlinkSync(path.join(outside, 'reviewed.json'), path.join(project, '.upstream-kb', 'reviewed.json'));
+  const a = kb(project, 'acknowledge');
+  assert.equal(a.code, 1);
+  assert.match(a.err, /symlink/);
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('refresh refuses a knowledge-base folder that links outside the project', { skip: SKIP }, (t) => {
+  const { project } = setup(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'upstream-kb-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.symlinkSync(outside, path.join(project, '.upstream-kb'));
+  const r = kb(project, 'refresh', '--no-fetch');
+  assert.equal(r.code, 1);
+  assert.match(r.err, /symlink/);
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
