@@ -157,11 +157,30 @@ test('a path that holds a term is never printed, even where terms overlap', () =
   const r = checkPublic(fx.repo, '--staged', { env: {} });
   assert.equal(r.status, 1);
   assert.deepEqual(termLines(r), [
+    '[path 1]: private term in file path',
+    '[path 1]:1: private term',
     '[path 2]: private term in file path',
-    'docs/[path 1]: private term in file path',
-    'docs/[path 1]:1: private term',
   ]);
   assert.doesNotMatch(r.lines.join('\n'), /alpha|beta/);
+});
+
+test('a term that spans a folder boundary leaks no part of the path', () => {
+  const fx = fixture({ terms: 'zzouter/zzinner\n', source: false });
+  fx.put('zzouter/zzinner.md', '');
+  git(fx.repo, 'add', '-A');
+  const r = checkPublic(fx.repo, '--staged', { env: {} });
+  assert.deepEqual(termLines(r), ['[path 1]: private term in file path']);
+  assert.doesNotMatch(r.lines.join('\n'), /zzouter|zzinner/);
+});
+
+test('each term is its own pattern, so named groups in two terms neither clash nor leak', () => {
+  const fx = fixture({ terms: 're:(?<n>zzsecret)a\nre:(?<n>zzsecret)b\nre:\\k<n>zzlit\n', source: false });
+  fx.put('a.txt', 'zzsecreta\nzzsecretb\nk<n>zzlit\nzzlit\n');
+  git(fx.repo, 'add', '-A');
+  const r = checkPublic(fx.repo, '--staged', { env: {} });
+  assert.equal(r.status, 1, r.lines.join('\n'));
+  assert.deepEqual(termLines(r), ['a.txt:1: private term', 'a.txt:2: private term', 'a.txt:3: private term']);
+  assert.doesNotMatch(r.lines.join('\n'), /zzsecret|zzlit/);
 });
 
 test('a range reads every commit, side branches and merge resolutions included', () => {
@@ -197,16 +216,16 @@ test('an added line that starts with "++ " is read as content, not as a file hea
   assert.deepEqual(termLines(r), ['a.txt:2: private term', 'a.txt:3: private term']);
 });
 
-test('a private term in a file path is refused, and only its clean parent folders are printed', () => {
+test('a private term in a file path is refused, and no part of the path is printed', () => {
   const fx = fixture({ source: false });
   const base = git(fx.repo, 'rev-parse', 'HEAD');
   fx.put(`docs/${TERM}-notes.md`, '');
   git(fx.repo, 'add', '-A');
   const staged = checkPublic(fx.repo, '--staged', { env: {} });
-  assert.deepEqual(termLines(staged), ['docs/[path 1]: private term in file path']);
+  assert.deepEqual(termLines(staged), ['[path 1]: private term in file path']);
   git(fx.repo, 'commit', '-q', '-m', 'notes');
-  assert.deepEqual(termLines(checkPublic(fx.repo, `${base}..HEAD`, { env: {} })), ['docs/[path 1]: private term in file path']);
-  assert.deepEqual(termLines(checkPublic(fx.repo, '--tree', { env: {} })), ['docs/[path 1]: private term in file path']);
+  assert.deepEqual(termLines(checkPublic(fx.repo, `${base}..HEAD`, { env: {} })), ['[path 1]: private term in file path']);
+  assert.deepEqual(termLines(checkPublic(fx.repo, '--tree', { env: {} })), ['[path 1]: private term in file path']);
   assert.doesNotMatch(staged.lines.join('\n'), new RegExp(TERM, 'i'));
 });
 

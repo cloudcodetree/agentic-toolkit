@@ -52,8 +52,10 @@ function termsText(repo, env) {
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const REGEX_SYNTAX = /[\\[\]()|*+?{}^$]/;
 
+// Returns a matcher with test(text), or null when there are no terms. Each term stays its own
+// RegExp: joined, two terms could clash (a named group twice) and the error would quote both.
 export function loadTerms(repo, env = process.env) {
-  const sources = [];
+  const patterns = [];
   termsText(repo, env).split('\n').forEach((raw, i) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
@@ -63,12 +65,12 @@ export function loadTerms(repo, env = process.env) {
     else if (REGEX_SYNTAX.test(line)) throw new Error(`private terms: line ${i + 1} has regex syntax. Prefix it with re: or text:`);
     else source = escapeRe(line);
     if (!source) return;
-    let ok = true;
-    try { new RegExp(source, 'i'); } catch { ok = false; }
-    if (!ok) throw new Error(`private terms: line ${i + 1} is not a valid regular expression`);
-    sources.push(`(?:${source})`);
+    let re = null;
+    try { re = new RegExp(source, 'i'); } catch { /* reported below, without the error's text */ }
+    if (!re) throw new Error(`private terms: line ${i + 1} is not a valid regular expression`);
+    patterns.push(re);
   });
-  return sources.length ? new RegExp(sources.join('|'), 'i') : null;
+  return patterns.length ? { test: (text) => patterns.some((re) => re.test(text)) } : null;
 }
 
 // Every git call that reads a change asks for one fixed form: no colour, no external diff or
@@ -144,18 +146,13 @@ export function messages(repo, mode) {
 
 export function scanTerms(repo, mode, terms) {
   const findings = [];
-  // A path can hold a term too. No part of such a path is printed: only its parent folders that
-  // hold no term, then a number. `git diff --name-only` lists the paths to find it.
+  // A path can hold a term too, even across a folder boundary. No part of such a path is printed,
+  // only a number: the order `git diff --name-only` (or `git ls-files`) lists the paths in.
   const labels = new Map();
   const safe = (p) => {
     if (!terms.test(p)) return p;
     if (!labels.has(p)) labels.set(p, labels.size + 1);
-    let prefix = '';
-    for (const part of p.split('/').slice(0, -1)) {
-      if (terms.test(`${prefix}${part}/`)) break;
-      prefix = `${prefix}${part}/`;
-    }
-    return `${prefix}[path ${labels.get(p)}]`;
+    return `[path ${labels.get(p)}]`;
   };
   for (const p of changedPaths(repo, mode)) if (terms.test(p)) findings.push(`${safe(p)}: private term in file path`);
   for (const r of addedLines(repo, mode)) {
