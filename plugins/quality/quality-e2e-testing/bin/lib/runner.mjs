@@ -13,7 +13,7 @@ import { browserMissing, loadChromium } from './playwright.mjs';
 import { CANARY_ID, readStep } from './scenario.mjs';
 import { pick } from './scenarios.mjs';
 import { safeUrl, redactUrlsIn } from './redact.mjs';
-import { safeWrite } from './safe-write.mjs';
+import { refuseLinks, safeWrite, trustedRoot } from './safe-write.mjs';
 import { refusal, startServer } from './serve.mjs';
 import { stepsLine } from './steps.mjs';
 
@@ -166,6 +166,7 @@ async function drive(page, scenario, dir, result, state, ctx) {
  *  would vanish from the report. */
 export async function record(browser, { scenario, size }, ctx) {
   const dir = join(ctx.outDir, scenario.id, size);
+  refuseLinks(dir, ctx.root);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const shape = ctx.sizes[size];
@@ -195,7 +196,7 @@ export async function record(browser, { scenario, size }, ctx) {
   } finally {
     clearTimeout(timer);
     state.stopped = true;
-    const save = () => safeWrite(join(dir, 'result.json'), JSON.stringify(result, null, 2));
+    const save = () => safeWrite(join(dir, 'result.json'), JSON.stringify(result, null, 2), { root: ctx.root });
     result.endedAt = Date.now();
     save();
     await capped(context.tracing.stop({ path: join(dir, 'trace.zip') }), CLOSE_MS);
@@ -223,6 +224,9 @@ export async function loadStandin(config) {
  *  run folder; without it the folder is emptied first, so old results are never judged again. */
 export async function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
+  // The output folder is emptied and written below: refuse a link on its path before anything runs.
+  const outRoot = trustedRoot(config.root, config.outDir);
+  refuseLinks(config.outDir, outRoot);
   const targetName = env.E2E_TARGET || 'local';
   const target = config.targets[targetName];
   if (!target) throw new Error(`no target ${targetName} in the settings (targets: ${Object.keys(config.targets).join(', ')})`);
@@ -238,6 +242,7 @@ export async function main(argv, env = process.env) {
   const standin = await loadStandin(config);
   const initScripts = config.initScripts.map(path => config.inE2e(path));
   for (const path of initScripts) if (!existsSync(path)) throw new Error(`the init script ${relative(config.root, path)} does not exist`);
+  refuseLinks(config.outDir, outRoot);
   if (!argv.includes('--keep')) rmSync(config.outDir, { recursive: true, force: true });
   mkdirSync(config.outDir, { recursive: true });
 
@@ -261,7 +266,7 @@ export async function main(argv, env = process.env) {
     throw error;
   }
   const ctx = {
-    outDir: config.outDir, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
+    outDir: config.outDir, root: outRoot, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
     permissions: config.permissions, allow: target.allow ?? [], standin, initScripts, timeoutMs: Number(env.E2E_TIMEOUT_MS) || config.timeoutMs,
     cpuSlowdown: Number(env.E2E_CPU_SLOWDOWN) || 0, behind: behindWanted(env, process.platform, headless), filesDir: config.e2eDir,
   };

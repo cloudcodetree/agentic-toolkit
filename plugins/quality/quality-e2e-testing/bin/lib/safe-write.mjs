@@ -20,7 +20,8 @@ export function linkOnPath(file, root) {
   }
   const base = path.resolve(root);
   const rel = path.relative(base, full);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`${file} is outside ${root}`);
+  if (rel === '') return null;
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`${file} is outside ${root}`);
   let at = base;
   for (const part of rel.split(path.sep)) {
     at = path.join(at, part);
@@ -31,9 +32,20 @@ export function linkOnPath(file, root) {
   return null;
 }
 
-function refuseLinks(file, root) {
+/** Throws when `file`, or a folder between `root` and it, is a symlink. */
+export function refuseLinks(file, root) {
   const link = linkOnPath(file, root);
   if (link) throw new Error(`${link} is a symlink. Refusing to write through it. Remove the link and run again.`);
+}
+
+/** The root to check `dir` against: `project` when `dir` is inside it, else `dir` itself, an
+ *  output folder set or named outside the project, refused when it is a link. */
+export function trustedRoot(project, dir) {
+  const full = path.resolve(dir);
+  const rel = path.relative(path.resolve(project), full);
+  if (rel === '' || !(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return path.resolve(project);
+  refuseLinks(full);
+  return full;
 }
 
 /** Creates a new file, and its folder. Fails on any existing path, a dangling symlink included. */

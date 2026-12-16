@@ -6,7 +6,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { judge } from '../bin/lib/judge.mjs';
-import { createFile, linkOnPath, safeWrite } from '../bin/lib/safe-write.mjs';
+import { dropMedia } from '../bin/lib/report.mjs';
+import { resultDirs } from '../bin/lib/run-dir.mjs';
+import { record } from '../bin/lib/runner.mjs';
+import { createFile, linkOnPath, safeWrite, trustedRoot } from '../bin/lib/safe-write.mjs';
 import { apply, plan } from '../skills/set-up-e2e/scripts/copy-templates.mjs';
 import { PLUGIN, runBin, tempDir, writeTree } from './helpers.mjs';
 
@@ -98,4 +101,99 @@ test('e2e-report refuses a dangling symlink at report.html', () => {
   assert.notEqual(run.status, 0);
   assert.match(run.stdout + run.stderr, /symlink/);
   assert.equal(existsSync(victim), false);
+});
+
+// The run folder: the runner, the judge and the report take the project root as the trusted root
+// for the default output folder, and the folder itself when it is named or set outside the project.
+
+test('trustedRoot is the project for a folder inside it, else the folder, refused when it is a link', () => {
+  const { project, outside } = scene();
+  assert.equal(trustedRoot(project, join(project, 'e2e/out/run')), project);
+  assert.equal(trustedRoot(project, outside), outside);
+  symlinkSync(outside, join(project, '..', 'linked-out'));
+  assert.throws(() => trustedRoot(project, join(project, '..', 'linked-out')), /symlink/);
+});
+
+test('record refuses a scenario folder that links outside, before it removes or writes anything', async () => {
+  const { project, outside } = scene();
+  writeTree(outside, { 'phone/keep.txt': 'mine' });
+  mkdirSync(join(project, 'e2e/out/run'), { recursive: true });
+  symlinkSync(outside, join(project, 'e2e/out/run/a'));
+  const ctx = { outDir: join(project, 'e2e/out/run'), root: project };
+  await assert.rejects(record(null, { scenario: { id: 'a' }, size: 'phone' }, ctx), /symlink/);
+  assert.equal(readFileSync(join(outside, 'phone/keep.txt'), 'utf8'), 'mine');
+});
+
+test('e2e-run refuses an output folder that links outside, before it empties it', () => {
+  const { project, outside } = scene();
+  writeTree(project, { 'package.json': '{}', '.claude/quality-e2e-testing.json': {} });
+  writeTree(outside, { 'run/keep.txt': 'mine' });
+  mkdirSync(join(project, 'e2e'));
+  symlinkSync(outside, join(project, 'e2e/out'));
+  const run = runBin('e2e-run', [], { cwd: project, env: { E2E_ALL: '1' } });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /symlink/);
+  assert.equal(readFileSync(join(outside, 'run/keep.txt'), 'utf8'), 'mine');
+});
+
+test('resultDirs skips scenario and size entries that are links', () => {
+  const { project, outside } = scene();
+  writeTree(outside, { 'phone/result.json': {}, 'b/result.json': {} });
+  writeTree(project, { 'run/c/phone/result.json': {} });
+  mkdirSync(join(project, 'run/d'));
+  symlinkSync(outside, join(project, 'run/a'));
+  symlinkSync(join(outside, 'b'), join(project, 'run/d/phone'));
+  assert.deepEqual(resultDirs(join(project, 'run')).map(d => d.id), ['c']);
+});
+
+test('e2e-judge never writes into a scenario folder that links outside', () => {
+  const { project, outside } = scene();
+  const result = { scenario: 'a', size: 'phone', steps: [{ index: 1, consoleErrors: [] }], checks: [{ id: 'c01', index: 1, sentence: 'It shows', screenshot: 's.png', before: 'tap Add' }] };
+  writeTree(project, { 'package.json': '{}', 'e2e/out/run/b/phone/result.json': result });
+  writeTree(outside, { 'phone/result.json': result });
+  symlinkSync(outside, join(project, 'e2e/out/run/a'));
+  const fake = join(project, 'claude-fake.mjs');
+  writeFileSync(fake, '#!/usr/bin/env node\nprocess.stdout.write("");\n', { mode: 0o755 });
+  runBin('e2e-judge', [], { cwd: project, env: { E2E_CLAUDE: fake } });
+  assert.deepEqual(readdirSync(join(outside, 'phone')), ['result.json']);
+  assert.ok(existsSync(join(project, 'e2e/out/run/b/phone/judge-input.md')), 'the real folder is judged');
+});
+
+test('e2e-judge and e2e-report refuse a named run folder that is a link', () => {
+  const { project, outside } = scene();
+  writeTree(project, { 'package.json': '{}' });
+  writeTree(outside, { 'a/phone/result.json': { scenario: 'a', size: 'phone', steps: [], checks: [] } });
+  const named = join(project, '..', 'named-run');
+  symlinkSync(outside, named);
+  for (const name of ['e2e-judge', 'e2e-report']) {
+    const run = runBin(name, [named], { cwd: project });
+    assert.notEqual(run.status, 0, name);
+    assert.match(run.stdout + run.stderr, /symlink/, name);
+  }
+  assert.deepEqual(readdirSync(outside), ['a']);
+  assert.deepEqual(readdirSync(join(outside, 'a/phone')), ['result.json']);
+});
+
+test('e2e-report refuses a default output folder that links outside, and leaves its traces', () => {
+  const { project, outside } = scene();
+  writeTree(project, { 'package.json': '{}' });
+  writeTree(outside, { 'run/a/phone/result.json': { scenario: 'a', size: 'phone', steps: [], checks: [] }, 'run/a/phone/trace.zip': 'zip' });
+  mkdirSync(join(project, 'e2e'));
+  symlinkSync(outside, join(project, 'e2e/out'));
+  const run = runBin('e2e-report', [], { cwd: project });
+  assert.notEqual(run.status, 0);
+  assert.match(run.stdout + run.stderr, /symlink/);
+  assert.ok(existsSync(join(outside, 'run/a/phone/trace.zip')));
+  assert.equal(existsSync(join(outside, 'run/report.html')), false);
+});
+
+test('dropMedia skips a path with a link on it', () => {
+  const { project, outside } = scene();
+  writeTree(outside, { 'trace.zip': 'zip' });
+  writeTree(project, { 'run/b/trace.zip': 'zip' });
+  symlinkSync(outside, join(project, 'run/a'));
+  const skipped = dropMedia([join(project, 'run/a/trace.zip'), join(project, 'run/b/trace.zip')], project);
+  assert.deepEqual(skipped, [join(project, 'run/a/trace.zip')]);
+  assert.ok(existsSync(join(outside, 'trace.zip')));
+  assert.equal(existsSync(join(project, 'run/b/trace.zip')), false);
 });
