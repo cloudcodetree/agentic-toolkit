@@ -24,7 +24,7 @@ claude plugin install quality-guardrails@agentic-toolkit
 | `hooks/lib/secretscan.py` | library | | The secret shapes and the placeholder test. |
 | `hooks/lib/guardlib.py` | library | | Settings, defaults, hook input and replies. |
 | `hooks/lib/trust.py` | library | | What a trust record binds, and the check the hooks make before they run a command the project chose. |
-| `bin/guardrails-trust` | bin | | Show the commands the settings ask quality-gate and format-on-edit to run, and trust them for this project with `--yes`. |
+| `bin/guardrails-trust` | bin | | Show the commands the settings ask quality-gate and format-on-edit to run, and trust them for this project with `--yes` and a typed yes at the terminal. |
 
 ## Setup
 
@@ -101,7 +101,10 @@ Every key of `.claude/quality-guardrails.json`, with its default. A missing key 
 The settings file sits in the repository, so a project you clone can turn on quality-gate or format-on-edit and choose what they run. Those hooks run a command the project chose only while your trust record holds it. Until then they print one line naming `guardrails-trust` and let the call through.
 
 1. In the project, run `guardrails-trust`. It lists what would run: the test command, through the shell, and the `test` script of `package.json`. For format-on-edit, each entry of `format_on_edit.commands` and each formatter in `node_modules/.bin` the hook would use, with its real path and sha256.
-2. Read each command and what it runs. If you would run them yourself, run `guardrails-trust --yes`. Do it yourself, not through the session: path-guard refuses `guardrails-trust --yes` and any write to the trust record from a tool call, so a session cannot trust its own project's commands. A session started with `GUARDRAILS_UNLOCK=1` may.
+2. Read each command and what it runs. If you would run them yourself, run `guardrails-trust --yes` in your own terminal and type `yes` when it asks. It reads the answer from the terminal (`/dev/tty`), not from stdin. A tool call has no terminal, so there it refuses, trusts nothing and prints the command for you to run.
+3. path-guard backs this up. Unless the session started with `GUARDRAILS_UNLOCK=1`, it refuses, even with `path_guard` off: a write to the trust record, by path or by a file name behind a variable; a `guardrails-trust` call with `--yes` anywhere on the line, with arguments that arrive at run time, or through a variable, alias or wrapper; a command named by a variable when `--yes` is on the line; and inline code or a command line it cannot read that names `guardrails-trust`, its `trust.mjs` script or the record. A plain `guardrails-trust` passes.
+
+A session can still fake a terminal with a script file that path-guard cannot read. The terminal question stops the common routes, not every one.
 
 The record is yours, in `~/.claude/quality-guardrails.trust.json`: the real project path mapped to a sha256 per setting. A changed test command, `package.json` test script, `format_on_edit.commands` list, or a formatter in `node_modules/.bin` that is added or replaced, such as by an upgrade, needs `guardrails-trust --yes` again. The record binds those commands, not the code they load: a trusted test command runs the project's current tests, as running it by hand would. A formatter found on the `PATH` (ruff, black, gofmt, rustfmt) is your own and needs no trust. A command with a character outside printable ASCII cannot be trusted: `guardrails-trust` refuses it and prints it escaped. The script never writes the record through a symlink, and the hooks never read it through one.
 

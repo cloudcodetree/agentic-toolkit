@@ -83,11 +83,45 @@ export function trustCli(dir, args = [], env = {}) {
   });
 }
 
+// Run a command in a pseudo-terminal and type `answer` when it asks "Type yes". Prints what the terminal showed.
+const PTY = `
+import os, pty, select, sys
+answer, argv = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+out, sent = b"", False
+while True:
+    ready, _, _ = select.select([fd], [], [], 30)
+    if not ready:
+        break
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+    if not sent and b"Type yes" in out:
+        os.write(fd, (answer + "\\n").encode())
+        sent = True
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf-8", "replace"))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
+`;
+
+// Run guardrails-trust --yes at a terminal, as the user would, and answer its question. Returns { status, output }.
+export function trustTty(dir, answer = 'yes', env = {}) {
+  const cli = [process.execPath, join(PLUGIN, 'bin', 'guardrails-trust'), '--yes'];
+  const done = spawnSync('python3', ['-I', '-c', PTY, answer, ...cli], { cwd: dir, env: cleanEnv(env), encoding: 'utf8' });
+  return { status: done.status, output: done.stdout + done.stderr };
+}
+
 // Trust the project's current commands, as the user would after reading them.
 export function trust(dir) {
-  const done = trustCli(dir, ['--yes']);
-  if (done.status !== 0) throw new Error(`guardrails-trust --yes failed: ${done.stderr}${done.stdout}`);
-  return done.stdout;
+  const done = trustTty(dir);
+  if (done.status !== 0) throw new Error(`guardrails-trust --yes failed: ${done.output}`);
+  return done.output;
 }
 
 // Run one hook on one event. Returns { decision: 'allow' | 'block', reason, status, stdout, stderr }.

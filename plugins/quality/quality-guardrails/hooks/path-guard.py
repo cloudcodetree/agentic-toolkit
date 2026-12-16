@@ -7,8 +7,9 @@ Refuses a write to a path that tools should not change:
   with GUARDRAILS_UNLOCK=1 in its environment (on by default). Removing, moving or
   replacing a folder that holds one of them is refused the same way.
 - opt-in: any tracked or new file in the main checkout, so edits happen in a worktree
-- always, even with path_guard off: the user's trust record and `guardrails-trust --yes`,
-  so a session cannot trust the commands its own project chose
+- always, even with path_guard off: the user's trust record and a `guardrails-trust` call
+  that could pass --yes, so a session cannot trust the commands its own project chose.
+  guardrails-trust --yes also asks at the terminal, which a tool call does not have.
 
 For Bash it reads the command the way a shell does and checks redirect targets
 and the arguments of common file tools (tee, cp, mv, rm, rsync, ln, sed -i,
@@ -146,6 +147,13 @@ class Guard(object):
         tail = _UNREADABLE.split(target)[-1]
         if not tail.startswith("/"):
             return      # the file name itself is not readable
+        if not self.unlocked:
+            folded = tail.lower().rstrip("/")
+            record = trust.RECORD_NAME.lower()
+            if folded.endswith("/" + record):
+                self.deny_own(what, target, "the guardrails trust record")
+            if whole and folded.endswith("/" + os.path.basename(os.path.dirname(trust.record_path())).lower()):
+                self.deny_holder(what, target, "the guardrails trust record")
         if self.rules["protect_settings"] and not self.unlocked:
             folded = tail.lower() + "/"
             if (folded.endswith("/" + guardlib.posix(guardlib.SETTINGS_FILE) + "/")
@@ -199,18 +207,59 @@ def guarded_names(path):
     return found
 
 
-def check_trust_command(guard, parsed):
-    """Refuse a command that runs guardrails-trust --yes: only the user trusts a project's commands."""
+_TRUST_PIECES = (trust.TRUST_COMMAND, "trust.mjs")
+_TRUST_MARKS = _TRUST_PIECES + (trust.RECORD_NAME,)
+_WORD_PARTS = re.compile(r"[\s=:;|&()'\"`]+")
+
+
+def _mentions(text, marks):
+    folded = text.lower()
+    return any(mark in folded for mark in marks)
+
+
+def deny_trust(why):
+    guardlib.deny(
+        "path-guard blocked this command: %s. %s --yes lets the hooks run the commands this project's settings "
+        "chose, and only the user decides that, after reading them. Run %s with no arguments to show what it "
+        "would trust, then ask the user to run %s --yes in their own terminal."
+        % (why, trust.TRUST_COMMAND, trust.TRUST_COMMAND, trust.TRUST_COMMAND))
+
+
+def check_trust_command(guard, parsed, raw):
+    """Refuse a command that could trust the project's commands: only the user does that.
+
+    guardrails-trust --yes asks for a yes at a terminal, which a tool call does not have. This
+    is the second line: the only call allowed is a plain `guardrails-trust`, with nothing after it.
+    """
     if guard.unlocked:
         return
-    chunks = [command.argv for command in parsed.commands] + [_TOKEN_BREAKS.split(chunk) for chunk in parsed.unparsed]
-    for words in chunks:
-        if "--yes" in words and any(shellparse.base(word) == trust.TRUST_COMMAND for word in words):
-            guardlib.deny(
-                "path-guard blocked this command: it runs %s --yes, which lets the hooks run the commands this "
-                "project's settings chose. Only the user decides that, after reading them. Run %s without --yes "
-                "to show what it would trust, then ask the user to run %s --yes themselves."
-                % (trust.TRUST_COMMAND, trust.TRUST_COMMAND, trust.TRUST_COMMAND))
+    if parsed.unreadable and _mentions(raw, _TRUST_MARKS):
+        deny_trust("it names %s, the trust record or its script, and the guard cannot read it as a command"
+                   % trust.TRUST_COMMAND)
+    for _, code in parsed.opaque:
+        if _mentions(code, _TRUST_MARKS):
+            deny_trust("inline code names %s, the trust record or its script" % trust.TRUST_COMMAND)
+    for chunk in parsed.unparsed:
+        if _mentions(chunk, _TRUST_MARKS):
+            deny_trust("text the guard could not read as a command names %s, the trust record or its script"
+                       % trust.TRUST_COMMAND)
+    yes = any("--yes" in word for command in parsed.commands for word in command.argv + command.assignments)
+    for command in parsed.commands:
+        words = command.argv
+        if words and shellparse.is_dynamic(words[0]) and yes:
+            deny_trust("it runs a command whose name is held in a variable, with --yes")
+        if not any(_names_piece(word) for word in words + command.assignments):
+            continue
+        if yes:
+            deny_trust("it runs %s with --yes, directly or through a wrapper, alias or variable"
+                       % trust.TRUST_COMMAND)
+        if command.dynamic_tail or any(shellparse.is_dynamic(word) for word in words):
+            deny_trust("it runs %s with arguments that arrive at run time" % trust.TRUST_COMMAND)
+
+
+def _names_piece(word):
+    """True when a word, or a part of it such as an alias or assignment value, names guardrails-trust or its script."""
+    return any(os.path.basename(part) in _TRUST_PIECES for part in _WORD_PARTS.split(word.lower()) if part)
 
 
 def body():
@@ -228,7 +277,8 @@ def body():
     if tool != "Bash" or not isinstance(data.get("command"), str):
         return
     parsed = shellparse.parse(data["command"])
-    check_trust_command(guard, parsed)
+    # Before the unreadable check below: with path_guard off that returns early, and the trust guard must still hold.
+    check_trust_command(guard, parsed, data["command"])
     if parsed.unreadable:
         if not enabled:
             return

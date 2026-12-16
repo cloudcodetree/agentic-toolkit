@@ -223,6 +223,7 @@ cases('path-guard', { dir: unguarded }, [
 ]);
 
 // ---- the user's trust record: a session never trusts its own commands, whatever the repo's settings say ----
+const nested = (levels, inner) => 'echo '.concat('$(echo '.repeat(levels), inner, ')'.repeat(levels));
 const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
 const trusting = project({ repo: true });
 const switchedOff = project({ repo: true, settings: { path_guard: { enabled: false, protect_settings: false } } });
@@ -237,8 +238,29 @@ for (const where of [trusting, switchedOff]) {
     ['block', "bash -c 'cd sub && guardrails-trust --yes'"],
     ['allow', 'guardrails-trust'],
     ['allow', 'Write to another file in ~/.claude', write(join(HOME, '.claude', 'notes.md'))],
+    // A name or flag held in a variable, an alias, a wrapper or inline code.
+    ['block', 'g=guardrails-trust; $g --yes'],
+    ['block', '$(echo guardrails-trust) --yes'],
+    ['block', '"$TOOL" --yes'],
+    ['block', 'guardrails-trust $FLAGS'],
+    ['block', 'echo --yes | xargs guardrails-trust'],
+    ['block', "alias t='guardrails-trust'; t --y\"es\""],
+    ['block', 'T=guardrails-trust; Y=--yes; $T $Y'],
+    ['allow', 'grep -n guardrails-trust README.md'],
+    ['block', `node -e "import('${join(PLUGIN, 'bin/lib/trust.mjs')}').then((m) => m.main(['--yes']))"`],
+    ['block', `python3 -c "open('${record}', 'w').write('{}')"`],
+    ['block', 'echo \'{}\' > "$H/quality-guardrails.trust.json"'],
+    ['block', 'echo \'{}\' > "$H/QUALITY-GUARDRAILS.TRUST.JSON"'],
+    ['block', 'rm -rf "$H/.claude"'],
+    ['block', nested(7, 'guardrails-trust --yes')],
+    ['allow', 'cd sub && guardrails-trust'],
+    ['allow', `cat ${record}`],
+    ['allow', '"$EDITOR" --version'],
   ]);
 }
+cases('path-guard', { dir: switchedOff }, [
+  ['allow', 'a command too nested to read that names no trust piece, with path_guard off', nested(7, 'ls')],
+]);
 cases('path-guard', { dir: trusting, env: { GUARDRAILS_UNLOCK: '1' } }, [
   ['allow', 'guardrails-trust --yes'],
   ['allow', 'Write to the trust record in an unlocked session', write(record)],

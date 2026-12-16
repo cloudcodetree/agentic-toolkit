@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { HOME, cases, git, hook, project, put, tempDir, trust, trustCli } from './harness.mjs';
+import { HOME, PLUGIN, cases, cleanEnv, git, hook, project, put, tempDir, trust, trustCli, trustTty } from './harness.mjs';
 
 const stop = (extra = {}) => ({ hook_event_name: 'Stop', stop_hook_active: false, ...extra });
 const gate = (command, extra = {}) => ({ quality_gate: { enabled: true, command, ...extra } });
@@ -183,10 +183,34 @@ test('guardrails-trust refuses a command with a hidden character, and a symlinke
   const away = put(tempDir(), 'elsewhere.json', '{}\n');
   symlinkSync(away, join(home, '.claude', 'quality-guardrails.trust.json'));
   const dir = project({ repo: true, settings: gate('exit 0') });
-  const linked = trustCli(dir, ['--yes'], { HOME: home });
+  const linked = trustTty(dir, 'yes', { HOME: home });
   assert.equal(linked.status, 2);
-  assert.match(linked.stderr, /symlink or not a file; refusing/);
+  assert.match(linked.output, /symlink or not a file; refusing/);
   assert.equal(readFileSync(away, 'utf8'), '{}\n');
+});
+
+test('guardrails-trust --yes asks at the terminal, and refuses with none, as in a tool call', () => {
+  const dir = project({ repo: true, settings: gate('make verify') });
+  const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
+  const recorded = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8'))[dir] : undefined);
+
+  const piped = spawnSync(process.execPath, [join(PLUGIN, 'bin', 'guardrails-trust'), '--yes'], {
+    cwd: dir, env: cleanEnv(), encoding: 'utf8', input: 'yes\n',
+  });
+  assert.equal(piped.status, 2, 'a yes on stdin is not a confirmation');
+  assert.match(piped.stderr, /needs you to confirm at a terminal/);
+  assert.match(piped.stderr, /guardrails-trust' --yes/, 'it prints the command for the user to run');
+  assert.equal(recorded(), undefined);
+
+  const declined = trustTty(dir, 'no');
+  assert.equal(declined.status, 1);
+  assert.match(declined.output, /Nothing was trusted/);
+  assert.equal(recorded(), undefined);
+
+  const accepted = trustTty(dir, 'yes');
+  assert.equal(accepted.status, 0, accepted.output);
+  assert.match(accepted.output, /trusted 1 setting/);
+  assert.equal(typeof recorded()?.quality_gate, 'string');
 });
 
 test('guardrails-trust has nothing to trust with the gate off or no settings file', () => {
