@@ -150,14 +150,14 @@ test('content: a rule reads only its paths, and its allow text is removed first'
 
 test('content: the private-facts preset and an untracked denylist beside the main checkout', () => {
   const dir = repo({ config: { content: { presets: ['private-facts'], denylist_file: '../denylist.txt' } } });
-  writeFileSync(path.join(dir, '..', 'denylist.txt'), '# names\nproject codename|bluebird\n');
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), '# names\nbluebird\n');
   put(dir, 'a.txt', `path ${['', 'home', 'someone', 'x'].join('/')}\nmail someone@company.io\nsee git@host.example:org/x\nbluebird ships\n`);
   git(dir, 'add', '-A');
   const r = scan(dir, '--staged', '--only', 'content');
   assert.equal(r.code, 1);
   assert.match(r.out, /a\.txt:1: home path/);
   assert.match(r.out, /a\.txt:2: email address/);
-  assert.match(r.out, /a\.txt:4: project codename/);
+  assert.match(r.out, /a\.txt:4: denylist entry \(line 2\)/);
   assert.ok(!/a\.txt:3/.test(r.out), 'the git remote form is allowed');
 });
 
@@ -189,6 +189,42 @@ test('content: a denylist line that is not a pattern stops the scan, and the lin
   assert.equal(r.code, 2);
   assert.match(r.out, /terms\.txt line 2 is not a valid pattern/);
   assert.ok(!/kestrel/.test(r.out), r.out);
+});
+
+test('content: a denylist line is one whole regex, an alternation included; a finding names its line number only', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), '# names\nbluebird|nightjar\n');
+  put(dir, 'a.txt', 'the nightjar port\nthe bluebird port\nclean\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: denylist entry \(line 2\)/);
+  assert.match(r.out, /a\.txt:2: denylist entry \(line 2\)/);
+  assert.ok(!/bluebird|nightjar/i.test(r.out), 'no half of a line is ever printed as a label');
+});
+
+test('content: a CRLF denylist matches like an LF one', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 'bluebird\r\n  nightjar  \r\n');
+  put(dir, 'a.txt', 'bluebird\nnightjar\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /a\.txt:1: denylist entry \(line 1\)/);
+  assert.match(r.out, /a\.txt:2: denylist entry \(line 2\)/);
+});
+
+test('content: a denylist pattern that matches an empty line stops the scan, never matches everything', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  for (const bad of ['bluebird|\n', '|\n', 'x*\n']) {
+    writeFileSync(path.join(dir, '..', 'terms.txt'), `fine\n${bad}`);
+    put(dir, 'a.txt', 'clean\n');
+    git(dir, 'add', '-A');
+    const r = scan(dir, '--staged', '--only', 'content');
+    assert.equal(r.code, 2, `${bad}: ${r.out}`);
+    assert.match(r.out, /terms\.txt line 2 matches an empty line/);
+    assert.ok(!/bluebird/.test(r.out), r.out);
+  }
 });
 
 test('content: a denylist file that is not there is no rule, so CI without the file still runs', () => {
@@ -272,17 +308,17 @@ test('content: an allowed email form cannot hide a real address that contains it
 
 test('content: a denylist entry matches whatever the case', () => {
   const dir = repo({ config: { content: { denylist_file: '../denylist.txt' } } });
-  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'bluebird\n');
   put(dir, 'a.txt', 'BlueBird ships\n');
   git(dir, 'add', '-A');
   const r = scan(dir, '--staged', '--only', 'content');
   assert.equal(r.code, 1);
-  assert.match(r.out, /a\.txt:1: project codename/);
+  assert.match(r.out, /a\.txt:1: denylist entry \(line 1\)/);
 });
 
 test('messages: a commit message is read for private facts and denylist entries, never echoed', () => {
   const dir = repo({ config: { content: { presets: ['private-facts'], denylist_file: '../denylist.txt' } } });
-  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'bluebird\n');
   const base = git(dir, 'rev-parse', 'HEAD');
   put(dir, 'a.txt', '1\n');
   git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'ship the Bluebird import');
@@ -293,7 +329,7 @@ test('messages: a commit message is read for private facts and denylist entries,
   const r = scan(dir, `${base}..HEAD`, '--only', 'messages');
   assert.equal(r.code, 1);
   assert.equal(r.out.split('\n').filter((l) => /^\[gate-scan\] [0-9a-f]{12} message: /.test(l)).length, 2, r.out);
-  assert.match(r.out, /message: project codename/);
+  assert.match(r.out, /message: denylist entry \(line 1\)/);
   assert.match(r.out, /message: email address/);
   assert.ok(!/bluebird|company\.io/i.test(r.out), 'the scan never prints what it found');
 });

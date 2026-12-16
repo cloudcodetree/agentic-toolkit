@@ -182,12 +182,12 @@ test('commit-msg: a path that asks for a trailer, and attribution stripped when 
 
 test('commit-msg: a message that names a denylist entry is refused', () => {
   const dir = hooked({ content: { denylist_file: '../denylist.txt' } });
-  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'bluebird\n');
   put(dir, 'a.txt', '1\n');
   git(dir, 'add', '-A');
   const refused = g(dir, ['commit', '-m', 'port the Bluebird parser']);
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /BLOCKED: this commit message names project codename/);
+  assert.match(refused.out, /BLOCKED: this commit message names denylist entry \(line 1\)/);
   assert.ok(!/bluebird/i.test(refused.out.replace(/denylist/g, '')));
   assert.equal(g(dir, ['commit', '-m', 'port the parser']).code, 0);
 });
