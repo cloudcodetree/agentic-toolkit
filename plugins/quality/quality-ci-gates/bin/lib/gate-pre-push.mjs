@@ -10,7 +10,8 @@
 //   3. The content scans on every commit of the range, each commit on its own.
 //   4. `pre_push.commands`, side by side in the worktree, with GATE_SINCE set to the range so a
 //      check can narrow itself. A run that passed is remembered by the pushed tree, the base, the
-//      settings and this script, so a retried push of the same tree skips straight to the review.
+//      commits, the settings, the denylist file and this script, so a retried push of the same
+//      commits skips straight to the review; an amended message or a new term runs them again.
 //   5. The AI review (gate-review).
 //   6. `[gate-pre-push] passed for <range>`: the one line a landing script trusts.
 // SKIP_REVIEW=1 skips steps 4 and 5 and is written to the skips log; it never skips the scans.
@@ -24,6 +25,7 @@ import { checkoutInfo, cleanGitEnv, git, loadConfig, main, matcher, parseArgs, r
 import { review } from './gate-review.mjs';
 import { runAll } from './gate-run.mjs';
 import { runScans } from './gate-scan.mjs';
+import { denylistText } from './scans.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BIN = path.dirname(HERE);
@@ -100,7 +102,10 @@ async function judgeRef({ repo, localRef, localSha, remoteSha, skip }) {
     if (commands.length && (!when.length || touchedPaths(repo, diffRange).some(matcher(when)))) {
       const tree = git(repo, ['rev-parse', '--verify', '-q', `${localSha}^{tree}`]).out.trim();
       const mergeBase = git(repo, ['merge-base', ...diffRange.split(/\.\.\.?/)]).out.trim();
-      const key = tree && mergeBase ? `${tree} ${mergeBase} ${sha256(config._text + readFileSync(fileURLToPath(import.meta.url), 'utf8'))}` : '';
+      // The commits themselves and the denylist are in the key: an amended message keeps the tree
+      // but is a new commit to judge, and a new term must be looked for again.
+      const facts = [config._text, readFileSync(fileURLToPath(import.meta.url), 'utf8'), commits.join(' '), denylistText(repo, config.content.denylist_file)];
+      const key = tree && mergeBase ? `${tree} ${mergeBase} ${sha256(facts.join('\0'))}` : '';
       const log = path.join(stateDir(repo), 'checks-passed.log');
       if (key && remembered(log, key)) {
         say(`checks passed already for tree ${tree.slice(0, 12)} on base ${mergeBase.slice(0, 12)}: not run again`);

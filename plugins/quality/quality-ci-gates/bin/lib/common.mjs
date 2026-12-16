@@ -19,6 +19,7 @@ export const DEFAULTS = {
     presets: [],
     skip_paths: [],
     denylist_file: '',
+    denylist_allow: [],
   },
   message: { strip_ai_attribution: false, require_trailer: [], together: [] },
   headers: {

@@ -51,16 +51,34 @@ const PRESETS = {
   ],
 };
 
-/** The denylist outside the repository: `label|regex` a line, matched whatever the case. A relative
- *  path is read from the folder that holds the main checkout, so every worktree shares one file. */
-function denylist(repo, file) {
-  if (!file) return [];
+/** The denylist file's text, or '' when none is set or it is not there (CI has no copy). A relative
+ *  path is read from the main checkout's folder, so every worktree shares one file. */
+export function denylistText(repo, file) {
+  if (!file) return '';
   const at = path.isAbsolute(file) ? file : path.join(checkoutInfo(repo).mainCheckout, file);
-  if (!existsSync(at)) return [];
-  return readFileSync(at, 'utf8').split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).map((l) => {
+  return existsSync(at) ? readFileSync(at, 'utf8') : '';
+}
+
+/** The denylist outside the repository: `label|regex` or a bare regex a line, matched whatever the
+ *  case. A line that is not a valid pattern stops the scan, named by its number only: the error
+ *  from RegExp would print the private text. */
+function denylist(repo, file) {
+  const rules = [];
+  denylistText(repo, file).split('\n').forEach((l, i) => {
+    if (!l.trim() || l.trim().startsWith('#')) return;
     const bar = l.indexOf('|');
-    return bar > 0 ? { name: l.slice(0, bar), pattern: l.slice(bar + 1), flags: 'i' } : { name: 'denylist entry', pattern: l, flags: 'i' };
+    const rule = bar > 0 ? { name: l.slice(0, bar), pattern: l.slice(bar + 1), flags: 'i' } : { name: 'denylist entry', pattern: l.trim(), flags: 'i' };
+    try { new RegExp(rule.pattern, 'i'); } catch { throw new Error(`${file} line ${i + 1} is not a valid pattern`); }
+    rules.push({ ...rule, denylist: true });
   });
+  return rules;
+}
+
+/** Whether a line is exempt from the denylist: `content.denylist_allow` entries, `{"paths", "line"}`,
+ *  for attribution such as a manifest's author name. */
+function denylistAllowed(c) {
+  const allows = (c.denylist_allow ?? []).map((a, i) => ({ paths: matcher(a.paths ?? ['*']), line: regex(a.line ?? '', `content.denylist_allow[${i}]`) }));
+  return (r) => allows.some((a) => a.paths(r.path) && a.line.test(r.text));
 }
 
 function presetRules(c) {
@@ -99,6 +117,7 @@ export function scanContent(repo, mode, config) {
   const rules = [...presetRules(c), ...c.rules, ...denylist(repo, c.denylist_file)];
   if (rules.length) {
     const rows = linesOf(repo, mode).filter((r) => !skip(r.path));
+    const attribution = denylistAllowed(c);
     for (const [i, rule] of rules.entries()) {
       const name = rule.name ?? `content rule ${i + 1}`;
       const re = regex(rule.pattern, name, rule.flags ?? '');
@@ -107,6 +126,7 @@ export function scanContent(repo, mode, config) {
       const outPaths = matcher(rule.skip_paths ?? []);
       for (const r of rows) {
         if (!inPaths(r.path) || outPaths(r.path)) continue;
+        if (rule.denylist && attribution(r)) continue;
         const text = allow.reduce((t, a) => t.replace(a, ''), r.text);
         if (re.test(text)) lines.push(`${r.path}:${r.line}: ${name}`);
       }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fake, git, put, repo, run, tempDir, TEMPLATES } from './helpers.mjs';
@@ -141,6 +141,58 @@ test('content: the private-facts preset and an untracked denylist beside the mai
   assert.match(r.out, /a\.txt:2: email address/);
   assert.match(r.out, /a\.txt:4: project codename/);
   assert.ok(!/a\.txt:3/.test(r.out), 'the git remote form is allowed');
+});
+
+test('content: a plain one-term-per-line list is a denylist for lines, paths and messages; denylist_allow exempts attribution', () => {
+  const config = { content: { denylist_file: '../terms.txt', denylist_allow: [{ paths: ['plugin.json'], line: '^\\s*"name"\\s*:' }] } };
+  const dir = repo({ config });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), '# private names\nbluebird\nnightjar\n');
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'x/plugin.json', '{\n  "name": "Bluebird"\n}\n');
+  put(dir, 'notes.md', 'the nightjar port\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'port the Bluebird parser');
+  const r = scan(dir, `${base}..HEAD`, '--only', 'content,messages');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /notes\.md:1: denylist entry/);
+  assert.match(r.out, /message: denylist entry/);
+  assert.ok(!/plugin\.json/.test(r.out), 'an attribution line the allow list names passes');
+  assert.ok(!/bluebird|nightjar/i.test(r.out), 'a finding never prints the term');
+  put(dir, 'x/plugin.json', '{\n  "name": "x",\n  "description": "for bluebird"\n}\n');
+  git(dir, 'add', '-A');
+  assert.match(scan(dir, '--staged', '--only', 'content').out, /x\/plugin\.json:3: denylist entry/, 'only the allowed line passes');
+});
+
+test('content: a denylist line that is not a pattern stops the scan, and the line is never printed', () => {
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 'fine\nbroken(kestrel\n');
+  put(dir, 'a.txt', 'x\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 2);
+  assert.match(r.out, /terms\.txt line 2 is not a valid pattern/);
+  assert.ok(!/kestrel/.test(r.out), r.out);
+});
+
+test('content: a denylist file that is not there is no rule, so CI without the file still runs', () => {
+  const dir = repo({ config: { content: { denylist_file: 'tools/private/terms.txt' } } });
+  put(dir, 'a.txt', 'x\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 0, r.out);
+});
+
+test('content: a symlink committed at a forbidden folder\'s own path is refused', () => {
+  // `data/*` matches what is inside the folder, not a link that stands in for the folder itself.
+  const dir = repo({ config: { content: { forbidden_paths: ['tools/private', 'tools/private/*'] } } });
+  const base = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'docs/x/list.txt', 'dummy\n');
+  mkdirSync(path.join(dir, 'tools'), { recursive: true });
+  symlinkSync('../docs/x', path.join(dir, 'tools/private'));
+  git(dir, 'add', 'docs', 'tools/private');
+  git(dir, 'commit', '-q', '-m', 'swap the folder');
+  const r = scan(dir, `${base}..HEAD`, '--only', 'content');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /tools\/private: this path may not be committed/);
 });
 
 test('content: a change to the gate settings is announced', () => {
