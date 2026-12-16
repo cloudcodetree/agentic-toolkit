@@ -8,8 +8,10 @@ import copy
 import fnmatch
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 
 SETTINGS_FILE = os.path.join(".claude", "quality-guardrails.json")
 STATE_DIR = os.path.join(".claude", "quality-guardrails-state")
@@ -304,7 +306,8 @@ def git(args, cwd, timeout=10, env=None, stdin=None, limit=None):
     """Output of a read-only git command, or None when git fails, is missing or is slow.
 
     Every call runs with the repository's command-running settings turned off (see _hardened).
-    With a limit, at most that many bytes are read and the rest is dropped.
+    With a limit, at most that many bytes are read and the rest is dropped: the output is then a
+    Truncated string. The timeout applies in both cases.
     """
     full_env = dict(os.environ)
     if env:
@@ -323,22 +326,48 @@ def git(args, cwd, timeout=10, env=None, stdin=None, limit=None):
             if done.returncode != 0:
                 return None
             return done.stdout.decode("utf-8", "replace")
+        # Its own process group, so a timeout or a cut stops git and anything it started.
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, env=full_env)
+                                 stderr=subprocess.DEVNULL, env=full_env, start_new_session=True)
+        expired = []
+
+        def expire():
+            expired.append(True)
+            _stop(child)
+
+        timer = threading.Timer(timeout, expire)
+        timer.daemon = True
+        timer.start()
         cut = False
         try:
             data = child.stdout.read(limit)
             cut = bool(child.stdout.read(1))
         finally:
+            timer.cancel()
             if cut:
-                child.kill()
+                _stop(child)
             child.stdout.close()
             child.wait()
-        if child.returncode != 0 and not cut:
+        if expired or (child.returncode != 0 and not cut):
             return None
-        return data.decode("utf-8", "replace")
+        text = data.decode("utf-8", "replace")
+        return Truncated(text) if cut else text
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+class Truncated(str):
+    """Output of a git call that reached its byte limit: the rest was dropped."""
+
+
+def _stop(child):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except (OSError, AttributeError):
+        try:
+            child.kill()
+        except OSError:
+            pass
 
 
 def posix(path):

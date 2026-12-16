@@ -28,6 +28,7 @@ SETTINGS = ".claude/quality-guardrails.json"
 DIFF_LIMIT = 32 * 1024 * 1024       # bytes of diff read for the content scan
 FILE_LIMIT = 1024 * 1024            # bytes of one new file read for the content scan
 NEW_FILES_LIMIT = 2000              # new files read for the content scan
+DIFF_SECONDS = 20                   # longest a diff for the content scan may take
 PATHS_PER_CALL = 500
 
 # Commands whose arguments are text, where the word `git` starts no command.
@@ -490,27 +491,48 @@ class Guard(object):
 
     def check_content(self, repo, everything, changed, new):
         base = ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0"]
-        diffs = [repo.ask(base + ["--cached"], timeout=20, limit=DIFF_LIMIT)]
+        diffs = [("the staged changes", repo.ask(base + ["--cached"], timeout=DIFF_SECONDS, limit=DIFF_LIMIT))]
         if everything or len(changed) > PATHS_PER_CALL:
-            diffs.append(repo.ask(base, timeout=20, limit=DIFF_LIMIT))
+            diffs.append(("the unstaged changes", repo.ask(base, timeout=DIFF_SECONDS, limit=DIFF_LIMIT)))
         elif changed:
             tops = [":/" + name for name in changed]
-            diffs.append(repo.ask(base + ["--"] + tops, timeout=20, limit=DIFF_LIMIT))
-        for diff in diffs:
-            for path, lines in sorted(added_lines(diff or "").items()):
+            diffs.append(("the unstaged changes",
+                          repo.ask(base + ["--"] + tops, timeout=DIFF_SECONDS, limit=DIFF_LIMIT)))
+        for what, diff in diffs:
+            if diff is None:
+                guardlib.warn(HOOK, "the content scan of %s could not run (git failed or took over %d seconds), "
+                                    "so they were not checked for secret-shaped strings. The commit was let "
+                                    "through." % (what, DIFF_SECONDS))
+                continue
+            if isinstance(diff, guardlib.Truncated):
+                guardlib.warn(HOOK, "the content scan read only the first %d bytes of %s. The rest was not checked "
+                                    "for secret-shaped strings." % (DIFF_LIMIT, what))
+            for path, lines in sorted(added_lines(diff).items()):
                 self.scan(path, "\n".join(line for _, line in lines), [number for number, _ in lines])
+        if not repo.top():
+            return
         budget = DIFF_LIMIT
-        for name in new[:NEW_FILES_LIMIT] if repo.top() else []:
+        read = 0
+        for name in new[:NEW_FILES_LIMIT]:
             try:
                 with open(os.path.join(repo.top(), name), "rb") as handle:
-                    data = handle.read(FILE_LIMIT)
+                    data = handle.read(FILE_LIMIT + 1)
             except OSError:
+                read += 1
                 continue
-            budget -= len(data)
+            budget -= min(len(data), FILE_LIMIT)
             if budget < 0:
                 break
+            read += 1
+            if len(data) > FILE_LIMIT:
+                data = data[:FILE_LIMIT]
+                guardlib.warn(HOOK, "the content scan read only the first %d bytes of new file '%s'. The rest was "
+                                    "not checked for secret-shaped strings." % (FILE_LIMIT, name))
             if b"\0" not in data[:8192]:
                 self.scan(name, data.decode("utf-8", "replace"), None)
+        if read < len(new):
+            guardlib.warn(HOOK, "the content scan read %d of %d new files. The other %d were not checked for "
+                                "secret-shaped strings." % (read, len(new), len(new) - read))
 
     def scan(self, path, text, numbers):
         """Refuse when the text a commit adds to a file holds a secret-shaped string."""
