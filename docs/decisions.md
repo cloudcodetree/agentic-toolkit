@@ -2,7 +2,7 @@
 kind: decisions
 owner: maintainer
 status: current
-last_verified: 2026-12-14
+last_verified: 2026-12-16
 ---
 
 # Decision log
@@ -11,9 +11,16 @@ Back to the [hub](HOME.md).
 
 Newest first. One entry per decision: a direction chosen, a direction reversed, or a constraint found. An entry is never edited after the fact. A reversal is a new entry that names the one it replaces.
 
+## 2026-12-16: CodeRabbit reviews a pull request when asked
+
+- **Decision:** Each pull request asks CodeRabbit for its review by ticking "Trigger review" in CodeRabbit's skip comment. This narrows the 2026-12-14 entry: CodeRabbit no longer reviews every pull request on its own.
+- **Why:** A constraint found. From 2026-12-16 CodeRabbit skips automatic reviews here because the repository has fewer than 10 stars. Ticking the box runs a review. A `@coderabbitai review` comment did not ([research note](research/notes/coderabbit_on_this_repo.md)).
+- **Instead of:** Going without its review until the repository has 10 stars. A paid plan, for a public repository whose reviews are free.
+- **Status:** active
+
 ## 2026-12-14: CodeRabbit reviews every pull request, on the public repo only
 
-- **Decision:** The CodeRabbit GitHub App is installed on `cloudcodetree/agentic-toolkit` alone. It reviews every pull request beside the repo's own push-gate review. CodeRabbit skips automatic reviews on a repository with fewer than 10 stars, as it said on 2026-12-16, so each pull request asks for one with a `@coderabbitai review` comment. Its findings are checked against the code before anything is changed.
+- **Decision:** The CodeRabbit GitHub App is installed on `cloudcodetree/agentic-toolkit` alone. It reviews every pull request beside the repo's own push-gate review. Its findings are checked against the code before anything is changed.
 - **Why:** A second reviewer that does not share the author's view of the change. On its first pull request it raised 10 findings across four rounds that held up against the code, among them two ways the worktree cleanup could delete work. Reviews of public repositories are free.
 - **Instead of:** Installing it on every repository of the account, which would send private code to a third party and start paid per-review billing after the trial. No outside reviewer.
 - **Status:** active
