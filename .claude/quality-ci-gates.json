@@ -6,6 +6,8 @@
     "forbidden_paths": [
       "CLAUDE.local.md",
       ".claude/settings.local.json",
+      "tools",
+      "tools/harvest",
       "tools/harvest/.data",
       "tools/harvest/.data/*",
       "docs/research/raw-reddit/*",
