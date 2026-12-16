@@ -207,17 +207,32 @@ function ignoreProbes(projectReal, abs) {
 }
 
 // Files the source repo gitignores. They are machine-local or private by the owner's own marking.
-// A git failure stops the scan: this check must never pass by accident.
+// A git failure stops the scan: this check must never pass by accident. Only git's own "not a git
+// repository", in a folder with no .git entry on the way up, means there is nothing to ask.
+const why = (run) => (run.error ? run.error.message : (run.stderr ?? '').trim());
+
+function hasGitEntry(dir) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git'))) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+
 function gitIgnored(projectDir, absPaths) {
+  if (!absPaths.length) return new Set();
   const inRepo = spawnSync('git', ['-C', projectDir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' });
-  if (!absPaths.length || inRepo.status !== 0) return new Set();
+  if (inRepo.error || inRepo.status !== 0) {
+    const noRepo = inRepo.status === 128 && /not a git repository/i.test(inRepo.stderr) && !hasGitEntry(projectDir);
+    if (noRepo) return new Set();
+    throw new Error(`git rev-parse failed in ${projectDir}: ${why(inRepo)}`);
+  }
   const projectReal = fs.realpathSync(projectDir);
   const probesOf = new Map(absPaths.map((abs) => [abs, ignoreProbes(projectReal, path.join(projectReal, path.relative(projectDir, abs)))]));
   const run = spawnSync('git', ['-C', projectReal, 'check-ignore', '--stdin'], {
     input: [...new Set([...probesOf.values()].flat())].join('\n'), encoding: 'utf8',
   });
-  if (run.status !== 0 && run.status !== 1) {
-    throw new Error(`git check-ignore failed in ${projectDir}: ${run.stderr.trim()}`);
+  if (run.error || (run.status !== 0 && run.status !== 1)) {
+    throw new Error(`git check-ignore failed in ${projectDir}: ${why(run)}`);
   }
   const hits = new Set(run.stdout.split('\n').filter(Boolean));
   return new Set(absPaths.filter((abs) => probesOf.get(abs).some((probe) => hits.has(probe))));

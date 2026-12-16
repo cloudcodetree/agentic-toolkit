@@ -270,6 +270,51 @@ test('excluded projects, skip rules, gitignored files and secrets are left out a
   assert.ok(!fx.exists('tools/harvest/.data/sources/private'));
 });
 
+// A git project with one gitignored agent. When git cannot answer, the scan must stop, not
+// snapshot the ignored file.
+function ignoredFixture() {
+  const fx = fixture({ families: each('open') });
+  fx.put('open/.claude/agents/ok.md', agent('ok'));
+  fx.put('open/.claude/agents/local.md', agent('local'));
+  fx.put('open/.gitignore', '.claude/agents/local.md\n');
+  spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+  return fx;
+}
+
+function withPath(dir, fn) {
+  const old = process.env.PATH;
+  process.env.PATH = dir;
+  try { return fn(); } finally { process.env.PATH = old; }
+}
+
+test('the scan stops when git is missing from PATH', () => {
+  const fx = ignoredFixture();
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'nogit-'));
+  assert.throws(() => withPath(empty, () => runScan(fx.repo)), /git/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('the scan stops when a project has a corrupt .git', () => {
+  const fx = ignoredFixture();
+  fs.writeFileSync(path.join(fx.root, 'open/.git/HEAD'), 'not a ref\n');
+  assert.throws(() => runScan(fx.repo), /git/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
+test('the scan stops when git check-ignore fails', () => {
+  const fx = ignoredFixture();
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'fakegit-'));
+  fs.writeFileSync(path.join(bin, 'git'), [
+    '#!/bin/sh',
+    'for a in "$@"; do [ "$a" = check-ignore ] && { echo "fatal: simulated failure" >&2; exit 128; }; done',
+    `exec "${realGit}" "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+  assert.throws(() => withPath(bin, () => runScan(fx.repo)), /git check-ignore failed/);
+  assert.ok(!fx.exists('tools/harvest/.data/sources/open'));
+});
+
 test('the gitignore check still works when a folder is a symlink', () => {
   const fx = fixture({ families: each('open') });
   fx.put('open/.claude/skills/tool/SKILL.md', '---\nname: tool\n---\n');
