@@ -388,6 +388,21 @@ test('a nested repo that an outer repo gitignores is left out', () => {
   assert.doesNotMatch(fs.readFileSync(path.join(fx.repo, 'tools/harvest/.data/inventory.json'), 'utf8'), /zzinner\.md/);
 });
 
+for (const [pattern, file] of [['nested/*', 'zzinner.md'], ['*-local.md', 'zzinner-local.md']]) {
+  test(`an outer repo's "${pattern}" ignores a file inside a nested repo`, () => {
+    const fx = fixture({ families: each('open') });
+    fx.put('open/.claude/agents/ok.md', agent('ok'));
+    fx.put('open/.gitignore', `${pattern}\n`);
+    fx.put(`open/nested/.claude/agents/${file}`, agent('zzinner'));
+    spawnSync('git', ['init', '-q', path.join(fx.root, 'open')]);
+    spawnSync('git', ['init', '-q', path.join(fx.root, 'open/nested')]);
+
+    const { families, scanResult } = runScan(fx.repo);
+    assert.deepEqual(families.flatMap((f) => f.pieces.map((p) => p.id)), ['open:agent/ok']);
+    assert.deepEqual(scanResult.skipped.map((s) => s.reason), ['gitignored in its source repo']);
+  });
+}
+
 test('a gitignored file with a non-ASCII name is left out', () => {
   const fx = fixture({ families: each('open') });
   fx.put('open/.claude/agents/ok.md', agent('ok'));

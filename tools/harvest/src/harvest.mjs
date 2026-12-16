@@ -257,23 +257,30 @@ function gitIgnored(projectDir, absPaths) {
   const projectReal = realpath(projectDir);
   const probesOf = new Map(absPaths.map((abs) => [abs, ignoreProbes(projectReal, path.join(projectReal, path.relative(projectDir, abs)))]));
   const cache = new Map();
-  const asks = new Map(); // repo root -> paths to ask it about
-  const asksOf = new Map(); // probe -> [repo root, path] pairs; any hit ignores the probe
+  // Questions keyed `<repo root>\0<mode>`. The nearest repo is asked with its index. A repo further
+  // out is asked with --no-index, which reads only its ignore rules: with its index, git refuses a
+  // path inside a nested repo or submodule. It is asked about the nested repo's root and about the
+  // probe itself, so a pattern such as `nested/*` or `*-local.md` counts too.
+  const asks = new Map();
+  const asksOf = new Map(); // probe -> question keys plus paths; any hit ignores the probe
   for (const probe of new Set([...probesOf.values()].flat())) {
     const repos = enclosingRepos(path.dirname(probe), cache);
-    const pairs = repos.map((root, i) => [root, i === 0 ? probe : repos[i - 1]]);
+    const pairs = repos.flatMap((root, i) => (i === 0 ? [[`${root}\0index`, probe]]
+      : [[`${root}\0no-index`, repos[i - 1]], [`${root}\0no-index`, probe]]));
     asksOf.set(probe, pairs);
-    for (const [root, p] of pairs) asks.set(root, new Set([...(asks.get(root) ?? []), p]));
+    for (const [key, p] of pairs) asks.set(key, new Set([...(asks.get(key) ?? []), p]));
   }
   const hits = new Set();
-  for (const [root, paths] of asks) {
-    const run = spawnSync('git', ['-C', root, 'check-ignore', '-z', '--stdin'], { input: [...paths].join('\0') + '\0', encoding: 'utf8' });
+  for (const [key, paths] of asks) {
+    const [root, mode] = key.split('\0');
+    const args = ['-C', root, 'check-ignore', '-z', '--stdin', ...(mode === 'no-index' ? ['--no-index'] : [])];
+    const run = spawnSync('git', args, { input: [...paths].join('\0') + '\0', encoding: 'utf8' });
     if (run.error || (run.status !== 0 && run.status !== 1)) {
       throw new Error(`git check-ignore failed in ${root}: ${why(run)}`);
     }
-    for (const p of run.stdout.split('\0')) if (p) hits.add(`${root}\0${p}`);
+    for (const p of run.stdout.split('\0')) if (p) hits.add(`${key}\0${p}`);
   }
-  const ignored = (probe) => asksOf.get(probe).some(([root, p]) => hits.has(`${root}\0${p}`));
+  const ignored = (probe) => asksOf.get(probe).some(([key, p]) => hits.has(`${key}\0${p}`));
   return new Set(absPaths.filter((abs) => probesOf.get(abs).some(ignored)));
 }
 
