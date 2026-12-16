@@ -77,8 +77,8 @@ test('downloads each result with the project fetch command and logs it', () => {
   const lines = ledger(dir)
   assert.equal(lines.length, 2)
   assert.equal(lines[0].setting, 'still-model')
-  assert.equal(lines[0].url, 'https://cdn.example.test/a/one.png')
-  assert.equal(lines[1].url, 'https://cdn.example.test/b/two.mp4', 'the query string is not logged')
+  assert.equal(lines[0].url, 'https://cdn.example.test/one.png')
+  assert.equal(lines[1].url, 'https://cdn.example.test/two.mp4', 'only the last path segment, no query string')
   assert.match(lines[0].local_path, /^out\/\d{8}_\d{6}_0\.png$/)
   assert.equal(readFileSync(join(dir, lines[0].local_path), 'utf8'), 'bytes of https://cdn.example.test/a/one.png')
   assert.match(context(res), /Saved: out\//)
@@ -354,15 +354,37 @@ test('the setting is logged only when the project lists it', () => {
   assert.ok(!said.includes(KEY), 'the reminder to Claude does not name it either')
 })
 
-test('the result URL is logged without its user, query or fragment', () => {
-  const signed = `https://user:pw-in-url@cdn.example.test/x.jpg?sig=${KEY}&exp=1#frag`
+test('the result URL is logged as scheme, host and last path segment only', () => {
+  const signed = `https://user:pw-in-url@cdn.example.test/t/${KEY}/x.jpg?sig=${KEY}&exp=1#frag`
   const { line, text } = logged(`${MATCH} m1`, { stdout: `url: ${signed}` })
   assert.equal(line.url, 'https://cdn.example.test/x.jpg')
   assert.ok(!text.includes(KEY) && !text.includes('pw-in-url'))
 })
 
-test('the program is the first word after any assignments, and only a plain name', () => {
+test('a URL whose last segment looks like a token, or with @ after the host, is logged as a hash', () => {
+  const HEX = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c'].join('')
+  const UUID = ['3f2b8c1e', '9d4a', '4b7e', 'a1c2', 'd3e4f5a6b7c8'].join('-')
+  const urls = [
+    `https://cdn.example.test/out/${HEX}.png`,
+    `https://cdn.example.test/out/${UUID}.mp4`,
+    `https://cdn.example.test/out/${KEY.slice(8)}.jpg`,
+    `https://cdn.example.test/a@${KEY}/x.jpg`,
+  ]
+  for (const url of urls) {
+    const { line, text } = logged(`${MATCH} m1`, { stdout: `url: ${url}` })
+    assert.match(line.url, /^sha256:[0-9a-f]{16}$/, url)
+    for (const part of [HEX, UUID, KEY.slice(8)]) assert.ok(!text.includes(part), `${url} leaked ${part}`)
+  }
+  const params = logged(`${MATCH} m1`, { stdout: `url: https://cdn.example.test/out;jsessionid=${KEY}/x.jpg` })
+  assert.equal(params.line.url, 'https://cdn.example.test/x.jpg')
+  assert.ok(!params.text.includes(KEY))
+})
+
+test('the program is the first word of the configured match, never a word of the command', () => {
   assert.equal(logged(`A=1 B=2 /usr/local/bin/${MATCH} m1`).line.program, 'gen-tool')
-  assert.equal(logged(`'${KEY}/x y' ${MATCH} m1`).line.program, 'unknown')
+  const { line, text } = logged(`KEY=$(echo ${KEY} | cat) ${MATCH} m1`)
+  assert.equal(line.program, 'gen-tool')
+  assert.ok(!text.includes(KEY))
+  assert.ok(!logged(`'${KEY}/x y' ${MATCH} m1`).text.includes(KEY))
 })
 

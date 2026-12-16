@@ -353,12 +353,11 @@ def find_urls(text):
 
 
 # The ledger is usually committed, so it never holds the submit command or anything taken from it
-# freely. Each line keeps an allowlist only: the program name, the setting when it is one the
-# project lists in hooks.capture.settings, the result URL without its user, query or fragment,
+# freely. Each line keeps an allowlist only: the program name from the match, the setting when it is one the
+# project lists in hooks.capture.settings, the result URL as scheme, host and last segment (or a hash),
 # and the local path. Every other argument is dropped, so no quoting, nesting or spelling of a
 # secret can reach the file.
 PROGRAM_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
-ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def shell_words(command):
@@ -371,14 +370,12 @@ def shell_words(command):
         return joined.split()
 
 
-def program_of(command):
-    """The program the command runs, after any leading NAME=value words, or "unknown"."""
-    for word in shell_words(command):
-        if ASSIGN_RE.match(word):
-            continue
-        name = os.path.basename(word)
-        return name if PROGRAM_RE.match(name) else "unknown"
-    return "unknown"
+def program_of(match):
+    """The program, from the configured match, never from the command: a word of the command can be
+    built from a secret. capture() has checked that the match is in the command."""
+    words = match.split()
+    name = os.path.basename(words[0]) if words else ""
+    return name if PROGRAM_RE.match(name) else "unknown"
 
 
 def setting_of(command, match, known):
@@ -391,11 +388,28 @@ def setting_of(command, match, known):
     return "unknown"
 
 
+TOKEN_SEGMENT = [
+    re.compile(r"[0-9a-fA-F]{32,}"),
+    re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"),
+    re.compile(r"[A-Za-z0-9_+/=-]{20,}"),
+]
+
+
 def plain_url(url):
-    """The URL without its user part, query string or fragment, which can carry a signature."""
+    """Only the scheme, the host and the last path segment, since a path segment, a ';' parameter,
+    a query or a fragment can carry a token. A short sha256 of the whole URL instead when the
+    URL has '@' after the host or that segment looks like a token."""
+    digest = "sha256:" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
     parts = urllib.parse.urlsplit(url)
     host = parts.netloc.rsplit("@", 1)[-1]
-    return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
+    rest = url.split(parts.netloc, 1)[-1]
+    if "@" in rest or not host:
+        return digest
+    last = parts.path.rsplit("/", 1)[-1].split(";", 1)[0]
+    stem = last.rsplit(".", 1)[0]
+    if not last or any(p.search(stem) for p in TOKEN_SEGMENT):
+        return digest
+    return f"{parts.scheme}://{host}/{last}"
 
 
 def is_link(path):
@@ -495,7 +509,7 @@ def capture(event, started):
         return 0
 
     setting = setting_of(command, cfg["match"], cfg["known"])
-    program = program_of(command)
+    program = program_of(cfg["match"])
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     saved, pending, late, failed = [], [], [], []
