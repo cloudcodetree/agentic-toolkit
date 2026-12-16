@@ -82,9 +82,22 @@ function denylist(repo, file) {
 }
 
 /** Whether a line is exempt from the denylist: `content.denylist_allow` entries, `{"paths", "line"}`,
- *  for attribution such as a manifest's author name. */
+ *  for attribution such as a manifest's author name. `line` is required and may not match an empty
+ *  line; `paths`, when given, is a list of at least one pattern. An entry that would exempt every
+ *  line stops the scan instead of silently turning the denylist off. */
 function denylistAllowed(c) {
-  const allows = (c.denylist_allow ?? []).map((a, i) => ({ paths: matcher(a.paths ?? ['*']), line: regex(a.line ?? '', `content.denylist_allow[${i}]`) }));
+  const allows = (c.denylist_allow ?? []).map((a, i) => {
+    const name = `content.denylist_allow[${i}]`;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error(`${name} must be an object {"paths", "line"}`);
+    if (typeof a.line !== 'string' || !a.line) throw new Error(`${name} needs a "line" pattern`);
+    const paths = a.paths ?? ['*'];
+    if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === 'string' && p)) {
+      throw new Error(`${name} "paths" must be a list of at least one pattern`);
+    }
+    const line = regex(a.line, name, 'i');
+    if (line.test('')) throw new Error(`${name} "line" matches an empty line, so it would exempt every line`);
+    return { paths: matcher(paths), line };
+  });
   return (r) => allows.some((a) => a.paths(r.path) && a.line.test(r.text));
 }
 

@@ -232,6 +232,35 @@ test('content: a plain one-term-per-line list is a denylist for lines, paths and
   assert.match(scan(dir, '--staged', '--only', 'content').out, /x\/plugin\.json:3: denylist entry/, 'only the allowed line passes');
 });
 
+test('content: a denylist_allow entry that would exempt every line stops the scan', () => {
+  const bad = [
+    ['typo'],
+    [{ paths: ['plugin.json'] }],
+    [{ paths: ['plugin.json'], line: '' }],
+    [{ paths: ['plugin.json'], line: '.*' }],
+    [{ paths: [], line: '^name' }],
+    [{ paths: 'plugin.json', line: '^name' }],
+    [{ line: 7 }],
+  ];
+  for (const allow of bad) {
+    const dir = repo({ config: { content: { denylist_file: '../terms.txt', denylist_allow: allow } } });
+    writeFileSync(path.join(dir, '..', 'terms.txt'), 'bluebird\n');
+    put(dir, 'a.txt', 'the bluebird port\n');
+    git(dir, 'add', '-A');
+    const r = scan(dir, '--staged', '--only', 'content');
+    assert.equal(r.code, 2, `${JSON.stringify(allow)}: ${r.out}`);
+    assert.match(r.out, /content\.denylist_allow\[0\]/);
+  }
+  const dir = repo({ config: { content: { denylist_file: '../terms.txt', denylist_allow: [{ line: '^\\s*"author"' }] } } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 'bluebird\n');
+  put(dir, 'a.txt', '  "author": "Bluebird"\nthe bluebird port\n');
+  git(dir, 'add', '-A');
+  const r = scan(dir, '--staged', '--only', 'content');
+  assert.equal(r.code, 1, 'an entry with a line and no paths still applies everywhere');
+  assert.match(r.out, /a\.txt:2: denylist entry/);
+  assert.ok(!/a\.txt:1/.test(r.out), r.out);
+});
+
 test('content: a denylist line that is not a pattern stops the scan, and the line is never printed', () => {
   const dir = repo({ config: { content: { denylist_file: '../terms.txt' } } });
   writeFileSync(path.join(dir, '..', 'terms.txt'), 'fine\nbroken(kestrel\n');
