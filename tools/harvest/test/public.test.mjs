@@ -103,6 +103,20 @@ test('with no terms list the check says so and passes, unless the list is requir
   assert.equal(fromEnv.status, 1);
 });
 
+test('when the list is required, terms come only from the environment, never from a data folder in the checkout', () => {
+  const fx = fixture({ terms: null, source: false });
+  fs.rmSync(fx.data, { recursive: true });
+  fx.put('docs/x/banned-terms.txt', 'zzdummyword\n');
+  fs.symlinkSync('../../docs/x', fx.data);
+  fx.put('a.txt', `${TERM}\n`);
+  git(fx.repo, 'add', '-A');
+  const required = { HARVEST_REQUIRE_TERMS: '1', HARVEST_PRIVATE_TERMS: TERM };
+  const r = checkPublic(fx.repo, '--staged', { env: required });
+  assert.equal(r.status, 1, r.lines.join('\n'));
+  assert.ok(r.lines.includes('a.txt:1: private term'));
+  assert.equal(checkPublic(fx.repo, '--staged', { env: { HARVEST_REQUIRE_TERMS: '1' } }).status, 2);
+});
+
 test('a worktree uses the main checkout\'s private data', () => {
   const fx = fixture();
   const wt = path.join(path.dirname(fx.repo), 'wt');

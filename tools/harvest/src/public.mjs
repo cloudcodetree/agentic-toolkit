@@ -35,10 +35,18 @@ export function dataDir(repo) {
   return fs.existsSync(main) ? main : null;
 }
 
-export function loadTerms(repo, env = process.env) {
+// With HARVEST_REQUIRE_TERMS=1 (CI) the list comes only from HARVEST_PRIVATE_TERMS. A data folder
+// in the checkout is never read then: a pull request could commit one, or a link to one, and bring
+// its own list.
+function termsText(repo, env) {
+  if (env.HARVEST_REQUIRE_TERMS === '1') return env.HARVEST_PRIVATE_TERMS ?? '';
   const data = dataDir(repo);
   const file = data && path.join(data, 'banned-terms.txt');
-  const text = file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : env.HARVEST_PRIVATE_TERMS ?? '';
+  return file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : env.HARVEST_PRIVATE_TERMS ?? '';
+}
+
+export function loadTerms(repo, env = process.env) {
+  const text = termsText(repo, env);
   const terms = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   return terms.length ? new RegExp(terms.join('|'), 'i') : null;
 }
