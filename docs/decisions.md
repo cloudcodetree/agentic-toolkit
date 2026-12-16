@@ -2,7 +2,7 @@
 kind: decisions
 owner: maintainer
 status: current
-last_verified: 2026-12-14
+last_verified: 2026-12-16
 ---
 
 # Decision log
@@ -10,6 +10,13 @@ last_verified: 2026-12-14
 Back to the [hub](HOME.md).
 
 Newest first. One entry per decision: a direction chosen, a direction reversed, or a constraint found. An entry is never edited after the fact. A reversal is a new entry that names the one it replaces.
+
+## 2026-12-16: CodeRabbit reviews a pull request when asked
+
+- **Decision:** Each pull request asks CodeRabbit for its review by ticking "Trigger review" in CodeRabbit's skip comment. This narrows the 2026-12-14 entry: CodeRabbit no longer reviews every pull request on its own.
+- **Why:** A constraint found. From 2026-12-16 CodeRabbit skips automatic reviews here because the repository has fewer than 10 stars. Ticking the box runs a review. A `@coderabbitai review` comment did not ([research note](research/notes/coderabbit_on_this_repo.md)).
+- **Instead of:** Going without its review until the repository has 10 stars. A paid plan, for a public repository whose reviews are free.
+- **Status:** active
 
 ## 2026-12-14: CodeRabbit reviews every pull request, on the public repo only
 
