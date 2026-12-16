@@ -143,6 +143,6 @@ test('run: every check runs, failures are named with their output, --from reads 
   const from = run('gate-run', ['--from', 'pre_push.commands'], { cwd: dir });
   assert.equal(from.code, 1);
   assert.match(from.out, /FAIL 1 of 2: echo boom && false/);
-  assert.equal(run('gate-run', ['--from', 'pre_commit.commands'], { cwd: dir }).code, 0);
+  assert.equal(run('gate-run', ['--from', 'pre_commit.commands'], { cwd: dir }).code, 2, 'a key the settings do not set runs nothing, which is not a pass');
   assert.equal(run('gate-run', [], { cwd: dir }).code, 2);
 });

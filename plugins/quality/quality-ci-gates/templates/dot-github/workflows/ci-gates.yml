@@ -6,7 +6,8 @@
 #             on what reached the default branch in the last 25 hours. A pull request is judged by
 #             the base branch's copy of the scripts and settings, checked out beside it, so a pull
 #             request cannot switch off the scan that reads it.
-#   checks    pre_push.commands, the same list the push gate runs, on the whole tree.
+#   checks    pre_push.commands, the same list the push gate runs, on the whole tree. The list is
+#             read from the base branch's settings, like the scans.
 #   Both run on every pull request, whatever its branch is called, a session worktree's included.
 #   dep-merge merges a green Dependabot update when gate-dep-merge says so. It reads the base
 #             branch's rule and installs nothing the update brings.
@@ -80,19 +81,92 @@ jobs:
   checks:
     name: The push gate's checks
     # Runs for every pull request, like scans: CI has no proof that the push gate ran.
+    # The command list comes from the base branch's settings, so a pull request cannot empty it or
+    # break the file to run nothing. A command a pull request adds runs here once it is merged.
+    # No pull request code runs before the base branch's copy is read: the install runs no scripts
+    # (a rebuild a project needs goes in pre_push.commands), what to run is decided before it, and
+    # the base copy is checked out again, fresh, after it.
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: judged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: judged
           persist-credentials: false
+      - name: Check out the base commit's gate scripts and settings, to decide what runs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            .claude/quality-ci-gates.json
+            /.npmrc
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Install
-        run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
+      - name: Decide from the base commit, before any pull request code runs
+        id: base
+        working-directory: ${{ github.workspace }}
+        run: |
+          config=rules/.claude/quality-ci-gates.json
+          if [ -f "$config" ] && [ -f rules/tools/ci-gates/gate-run ]; then
+            echo "from=base" >> "$GITHUB_OUTPUT"
+            # --allow-empty only when the base settings were read and their list is empty.
+            empty=$(node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const l = c && c.pre_push && c.pre_push.commands; process.stdout.write(Array.isArray(l) && l.length === 0 ? "1" : "0")' "$config" || echo 0)
+            echo "allow_empty=$empty" >> "$GITHUB_OUTPUT"
+          else
+            # Only the pull request that first adds the settings or the scripts gets here.
+            echo "the base commit has no settings or tools/ci-gates yet: this run uses the pull request's copy"
+            echo "from=pr" >> "$GITHUB_OUTPUT"
+            echo "allow_empty=0" >> "$GITHUB_OUTPUT"
+          fi
+          # npm reads the base commit's .npmrc, never the pull request's.
+          rm -f "$RUNNER_TEMP/base.npmrc"
+          if [ -f rules/.npmrc ]; then cp rules/.npmrc "$RUNNER_TEMP/base.npmrc"; fi
+          rm -rf rules
+      # A .npmrc can name the programs npm runs even with scripts off, so the pull request's copy is
+      # replaced by the base commit's, or removed when the base has none, and each program is named.
+      - name: Install, running no install scripts
+        run: |
+          [ -f package-lock.json ] || exit 0
+          rm -f .npmrc
+          if [ -f "$RUNNER_TEMP/base.npmrc" ]; then cp "$RUNNER_TEMP/base.npmrc" .npmrc; fi
+          npm ci --ignore-scripts --no-audit --no-fund --git="$(command -v git)" --node-options= --script-shell=/bin/sh
+      - name: Clear the base copy's folder
+        working-directory: ${{ github.workspace }}
+        run: rm -rf "$GITHUB_WORKSPACE/rules"
+      - name: Check out the base commit's gate scripts and settings, after the install
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            .claude/quality-ci-gates.json
+          sparse-checkout-cone-mode: false
       # No GATE_SINCE here: CI runs every check and every mutation switch in full.
-      - run: node tools/ci-gates/gate-run --from pre_push.commands
+      - name: Run pre_push.commands
+        env:
+          FROM: ${{ steps.base.outputs.from }}
+          ALLOW_EMPTY: ${{ steps.base.outputs.allow_empty }}
+        run: |
+          if [ "$FROM" = base ]; then
+            config=../rules/.claude/quality-ci-gates.json
+            scripts=../rules/tools/ci-gates
+          else
+            config=.claude/quality-ci-gates.json
+            scripts=tools/ci-gates
+          fi
+          set -- --from pre_push.commands --config "$config"
+          [ "$ALLOW_EMPTY" = 1 ] && set -- "$@" --allow-empty
+          node "$scripts/gate-run" "$@"
 
   dep-merge:
     name: Merge a green Dependabot update

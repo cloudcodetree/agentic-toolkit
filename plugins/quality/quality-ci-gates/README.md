@@ -16,9 +16,9 @@ claude plugin install quality-ci-gates@agentic-toolkit
 | `gate-scan` | bin | Credentials, forbidden paths, line rules, licence headers and message rules on what a change adds (`--staged`, `--tree` or a range, each commit read on its own). |
 | `gate-pre-commit` | bin | The pre-commit step: main-checkout rule, scans on the index, quick checks. |
 | `gate-message` | bin | The commit-msg step: optional attribution stripping, private facts and denylist entries in the message, trailer and change-together rules. |
-| `gate-pre-push` | bin | The push gate: range, worktree at the pushed commit, scans, project checks (remembered per tree), AI review, one pass line. |
+| `gate-pre-push` | bin | The push gate: range, worktree at the pushed commit, scans, project checks (remembered per commits, settings and denylist), AI review, one pass line. |
 | `gate-review` | bin | The headless AI review of a range with the claude CLI; the verdict is the last verdict line. |
-| `gate-run` | bin | Run many checks side by side and name the failures; `--from pre_push.commands` for CI. |
+| `gate-run` | bin | Run many checks side by side and name the failures; `--from pre_push.commands` for CI, which fails on a list that is unset or empty unless `--allow-empty` is given. |
 | `gate-ratchet` | bin | Baselines that may only shrink: function length (TypeScript, JavaScript, Python) and pattern counts. |
 | `gate-mutation` | bin | Every documented `NAME_MUTATION=value` switch still turns its test red, on an assertion. |
 | `gate-licences` | bin | Dependency licences against an allowlist; writes and checks a third-party notices file. |
@@ -44,7 +44,7 @@ Every gate that cannot run blocks: a missing script, an unreadable rule, a range
 
 ## Settings
 
-`.claude/quality-ci-gates.json`, read from the commit being judged. A missing key keeps its default; a key of the wrong type keeps its default and is reported. In every path list `*` crosses folders, a pattern with no slash matches the file name in any folder, and `!pattern` is an exception.
+`.claude/quality-ci-gates.json`, read from the commit being judged. A missing key keeps its default. A file that is empty, is not valid JSON or holds a value of the wrong type stops every gate with exit 2: the defaults run no checks, so a broken file must not pass for them. In every path list `*` crosses folders, a pattern with no slash matches the file name in any folder, and `!pattern` is an exception.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -57,7 +57,8 @@ Every gate that cannot run blocks: a missing script, an unreadable rule, a range
 | `content.rules` | `[]` | `{"name", "pattern", "paths", "skip_paths", "allow"}`: an added line matching `pattern` blocks. |
 | `content.presets` | `[]` | `"private-facts"`: home folder paths and email addresses. Commit messages are read for them too. A `noreply@` address, an `example.com`, `.org` or `.net` address, a `git@host:` remote and GitHub's support address, which Dependabot signs with, pass. |
 | `content.skip_paths` | `[]` | Paths the line rules never read. |
-| `content.denylist_file` | `""` | An untracked `label\|regex` file, matched whatever the case, on added lines and on commit messages; a relative path is read from the main checkout's parent folder, so worktrees share it. |
+| `content.denylist_file` | `""` | An untracked file of one entry a line: `re:<regex>` is the regex after the prefix, `text:<text>` is that text taken literally, and a line with no prefix is one whole regex (a `\|` in it is part of the regex). `#` starts a comment, and CRLF is fine. Entries are matched whatever the case, on added lines and on commit messages; a finding says `denylist entry (line N)`, never the text. A relative path is read from the main checkout's folder, so worktrees share it. A file that is not there adds no rule, so CI runs without it. A line that is not a valid pattern, or that matches an empty line, stops the scan. The push gate checks again when the file changes. |
+| `content.denylist_allow` | `[]` | `{"paths", "line"}`: added lines in `paths` matching `line` that the denylist skips, for attribution such as a manifest's author name. `line` is required, matched whatever the case, and may not match an empty line. `paths` defaults to every path. An entry that would exempt every line stops the scan. |
 | `message.strip_ai_attribution` | `false` | Remove AI co-author trailers and "generated with" lines from commit messages. |
 | `message.require_trailer` | `[]` | `{"trailer", "paths", "hint"}`: a commit touching `paths` needs a `Trailer: text` line. |
 | `message.together` | `[]` | `{"group", "paths"}`: files that change together, unless the message says `Together-exempt: <group>: <why>`. |

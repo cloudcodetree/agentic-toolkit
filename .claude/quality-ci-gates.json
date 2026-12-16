@@ -6,6 +6,9 @@
     "forbidden_paths": [
       "CLAUDE.local.md",
       ".claude/settings.local.json",
+      "tools",
+      "tools/harvest",
+      "tools/harvest/.data",
       "tools/harvest/.data/*",
       "docs/research/raw-reddit/*",
       "!docs/research/raw-reddit/.gitignore"
@@ -15,7 +18,12 @@
       "*/tests/*",
       "plugins/engineering/engineering-cross-platform-app/templates/monorepo/packaging/windows/installer.nsi"
     ],
-    "rules": []
+    "rules": [],
+    "denylist_file": "tools/harvest/.data/banned-terms.txt",
+    "denylist_allow": [
+      { "paths": ["plugin.json", "marketplace.json"], "line": "^\\s*(\"(author|owner)\"\\s*:\\s*\\{\\s*)?\"(name|email)\"\\s*:\\s*\"[^\"]*\"\\s*\\}?\\s*,?\\s*$" },
+      { "paths": ["LICENSE"], "line": "^Copyright \\(c\\) \\d{4}" }
+    ]
   },
   "message": { "strip_ai_attribution": false, "require_trailer": [], "together": [] },
   "headers": { "text": "" },

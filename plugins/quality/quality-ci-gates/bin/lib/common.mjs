@@ -19,6 +19,7 @@ export const DEFAULTS = {
     presets: [],
     skip_paths: [],
     denylist_file: '',
+    denylist_allow: [],
   },
   message: { strip_ai_attribution: false, require_trailer: [], together: [] },
   headers: {
@@ -90,19 +91,24 @@ export function mergeSettings(defaults, given, warn, at = '') {
   return out;
 }
 
-/** The project's settings. `file` overrides where they are read from (CI reads the base branch's copy). */
+/** The project's settings. `file` overrides where they are read from (CI reads the base branch's copy).
+ *  No file means the defaults. A file that is there but cannot be read, is empty, or holds a value of
+ *  the wrong type throws: the defaults run no checks, so falling back to them would pass a gate on a
+ *  file someone broke. `_given` is the file's own object, before the defaults are laid under it. */
 export function loadConfig(repo, file) {
   const at = file ? path.resolve(file) : path.join(repo, CONFIG_FILE);
-  const warn = (m) => process.stderr.write(`[quality-ci-gates] ${path.basename(at)}: ${m}\n`);
-  if (!existsSync(at)) return { ...structuredClone(DEFAULTS), _file: null, _text: '' };
+  const name = file ? at : CONFIG_FILE;
+  if (!existsSync(at)) return { ...structuredClone(DEFAULTS), _file: null, _text: '', _given: {} };
   const text = readFileSync(at, 'utf8');
-  if (!text.trim()) return { ...structuredClone(DEFAULTS), _file: at, _text: '' };
+  const broken = (why) => new Error(`${name} ${why}: fix it, a gate does not run on settings it cannot read`);
+  if (!text.trim()) throw broken('is empty');
   let given;
-  try { given = JSON.parse(text); } catch (error) {
-    warn(`cannot be read (${error.message}): the defaults apply`);
-    return { ...structuredClone(DEFAULTS), _file: at, _text: text };
-  }
-  return { ...mergeSettings(structuredClone(DEFAULTS), given, warn), _file: at, _text: text };
+  try { given = JSON.parse(text); } catch (error) { throw broken(`cannot be read (${error.message})`); }
+  if (!isObject(given)) throw broken('should hold one JSON object');
+  const problems = [];
+  const merged = mergeSettings(structuredClone(DEFAULTS), given, (m) => problems.push(m.replace(/: the default is kept$/, '')));
+  if (problems.length) throw broken(`has a wrong value (${problems.join('; ')})`);
+  return { ...merged, _file: at, _text: text, _given: given };
 }
 
 /** Flags and positional words. `values` names the flags that take a value. */

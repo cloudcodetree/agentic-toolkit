@@ -3,15 +3,17 @@
 # the settings in .claude/quality-ci-gates.json.
 #
 # The private-terms check reads the list from the HARVEST_PRIVATE_TERMS repository secret, one term
-# per line. GitHub gives no secret to a pull request from a fork, so there the check says it was
-# skipped, and the maintainer reads the change before merging. A Dependabot pull request gets only
-# Dependabot secrets, so the same list must also be a Dependabot secret of that name.
+# per line, and runs only in the scans job, with the base branch's scripts. A pull request from a
+# fork or from Dependabot gets no list, so there the check says it was skipped, and the maintainer
+# reads the change before merging. A Dependabot bump changes only pins, and the actions it pins run
+# in this workflow, so the list is kept from it; no Dependabot copy of the secret is needed.
 #
 #   scans     the content scans on every commit of a pull request, each commit on its own; nightly,
 #             on what reached the default branch in the last 25 hours. A pull request is judged by
 #             the base branch's copy of the scripts and settings, checked out beside it, so a pull
 #             request cannot switch off the scan that reads it.
-#   checks    pre_push.commands, the same list the push gate runs, on the whole tree.
+#   checks    pre_push.commands, the same list the push gate runs, on the whole tree. The list is
+#             read from the base commit's settings, like the scans.
 #   Both run on every pull request, whatever its branch is called, a session worktree's included.
 #
 # Make `scans` and `checks` required checks in branch protection where your plan allows it.
@@ -82,32 +84,68 @@ jobs:
           fi
           node "$scripts/gate-scan" "$range" --repo judged --config "$config"
           echo "RANGE=$range" >> "$GITHUB_ENV"
-      - name: Private terms in added lines and commit messages
+      - name: Private terms in added lines, commit messages and the whole tree
+        # The list goes only to the base branch's scripts, and never to a run of a fork's or
+        # Dependabot's pull request: a Dependabot bump changes the actions this job runs. Where the
+        # list is given, HARVEST_REQUIRE_TERMS=1 makes the check read it from the environment only,
+        # never from the judged checkout. Where it is not, the check does not run at all.
         env:
-          HARVEST_PRIVATE_TERMS: ${{ secrets.HARVEST_PRIVATE_TERMS }}
-          HARVEST_REQUIRE_TERMS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
+          TRUSTED: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')) && '1' || '0' }}
+          HARVEST_PRIVATE_TERMS: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]')) && secrets.HARVEST_PRIVATE_TERMS || '' }}
+          HARVEST_REQUIRE_TERMS: '1'
         run: |
+          if [ "$TRUSTED" != 1 ]; then
+            echo "private terms: skipped, a fork's or Dependabot's pull request gets no list; read the change before merging"
+            exit 0
+          fi
           harvest=$GITHUB_WORKSPACE/rules/tools/harvest/bin/harvest.mjs
           [ -f "$harvest" ] || harvest=$GITHUB_WORKSPACE/judged/tools/harvest/bin/harvest.mjs
-          cd judged && node "$harvest" public "$RANGE"
+          cd judged
+          node "$harvest" public "$RANGE"
+          node "$harvest" public --tree
 
   checks:
     name: The push gate's checks
     # Runs for every pull request, like scans: CI has no proof that the push gate ran.
+    # The command list comes from the base commit's settings, so a pull request cannot empty it or
+    # break the file to run nothing. A command a pull request adds runs here once it is merged.
+    # Nothing is installed: the repository has no dependencies, so no pull request code runs before
+    # the base copy is read.
+    # This job gets no private-terms list: its commands are pull request code. The public check in
+    # its list says it was skipped; the scans job runs it on the whole tree with the base's scripts.
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: judged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: judged
           persist-credentials: false
+      - name: Check out the base commit's gate scripts and settings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: rules
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ci-gates
+            plugins/quality/quality-ci-gates/bin
+            .claude/quality-ci-gates.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Install
-        run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
-      # No GATE_SINCE here: CI runs every check in full, the public check on the whole tree.
-      - env:
-          HARVEST_PRIVATE_TERMS: ${{ secrets.HARVEST_PRIVATE_TERMS }}
-          HARVEST_REQUIRE_TERMS: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
-        run: node tools/ci-gates/gate-run --from pre_push.commands
-
+      # No GATE_SINCE here: CI runs every check in full.
+      - name: Run pre_push.commands
+        run: |
+          config=../rules/.claude/quality-ci-gates.json
+          scripts=../rules/tools/ci-gates
+          if [ ! -f "$config" ] || [ ! -f "$scripts/gate-run" ]; then
+            # Only the pull request that first adds the settings or the scripts gets here.
+            echo "the base commit has no settings or tools/ci-gates yet: this run uses the pull request's copy"
+            config=.claude/quality-ci-gates.json
+            scripts=tools/ci-gates
+          fi
+          node "$scripts/gate-run" --from pre_push.commands --config "$config"

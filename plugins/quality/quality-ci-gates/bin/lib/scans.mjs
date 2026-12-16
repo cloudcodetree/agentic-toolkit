@@ -51,16 +51,54 @@ const PRESETS = {
   ],
 };
 
-/** The denylist outside the repository: `label|regex` a line, matched whatever the case. A relative
- *  path is read from the folder that holds the main checkout, so every worktree shares one file. */
-function denylist(repo, file) {
-  if (!file) return [];
+/** The denylist file's text, or '' when none is set or it is not there (CI has no copy). A relative
+ *  path is read from the main checkout's folder, so every worktree shares one file. */
+export function denylistText(repo, file) {
+  if (!file) return '';
   const at = path.isAbsolute(file) ? file : path.join(checkoutInfo(repo).mainCheckout, file);
-  if (!existsSync(at)) return [];
-  return readFileSync(at, 'utf8').split('\n').filter((l) => l.trim() && !l.trim().startsWith('#')).map((l) => {
-    const bar = l.indexOf('|');
-    return bar > 0 ? { name: l.slice(0, bar), pattern: l.slice(bar + 1), flags: 'i' } : { name: 'denylist entry', pattern: l, flags: 'i' };
+  return existsSync(at) ? readFileSync(at, 'utf8') : '';
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The denylist outside the repository: one entry a line, trimmed, matched whatever the case. `#`
+ *  starts a comment line. `re:<pattern>` is the regex after the prefix, `text:<text>` is that text
+ *  taken literally, and a line with no prefix is one whole regex, a `|` in it included. A finding
+ *  names the line by number only: no part of a line is ever printed. A line that is not a valid
+ *  pattern, or that matches an empty line and so would match every line, stops the scan. */
+function denylist(repo, file) {
+  const rules = [];
+  denylistText(repo, file).split(/\r?\n/).forEach((l, i) => {
+    const line = l.trim();
+    if (!line || line.startsWith('#')) return;
+    const pattern = line.startsWith('re:') ? line.slice(3).trim()
+      : line.startsWith('text:') ? escapeRe(line.slice(5).trim()) : line;
+    let re;
+    try { re = new RegExp(pattern, 'i'); } catch { throw new Error(`${file} line ${i + 1} is not a valid pattern`); }
+    if (re.test('')) throw new Error(`${file} line ${i + 1} matches an empty line, so it would match every line`);
+    rules.push({ name: `denylist entry (line ${i + 1})`, pattern, flags: 'i', denylist: true });
   });
+  return rules;
+}
+
+/** Whether a line is exempt from the denylist: `content.denylist_allow` entries, `{"paths", "line"}`,
+ *  for attribution such as a manifest's author name. `line` is required and may not match an empty
+ *  line; `paths`, when given, is a list of at least one pattern. An entry that would exempt every
+ *  line stops the scan instead of silently turning the denylist off. */
+function denylistAllowed(c) {
+  const allows = (c.denylist_allow ?? []).map((a, i) => {
+    const name = `content.denylist_allow[${i}]`;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) throw new Error(`${name} must be an object {"paths", "line"}`);
+    if (typeof a.line !== 'string' || !a.line) throw new Error(`${name} needs a "line" pattern`);
+    const paths = a.paths ?? ['*'];
+    if (!Array.isArray(paths) || !paths.length || !paths.every((p) => typeof p === 'string' && p)) {
+      throw new Error(`${name} "paths" must be a list of at least one pattern`);
+    }
+    const line = regex(a.line, name, 'i');
+    if (line.test('')) throw new Error(`${name} "line" matches an empty line, so it would exempt every line`);
+    return { paths: matcher(paths), line };
+  });
+  return (r) => allows.some((a) => a.paths(r.path) && a.line.test(r.text));
 }
 
 function presetRules(c) {
@@ -99,6 +137,7 @@ export function scanContent(repo, mode, config) {
   const rules = [...presetRules(c), ...c.rules, ...denylist(repo, c.denylist_file)];
   if (rules.length) {
     const rows = linesOf(repo, mode).filter((r) => !skip(r.path));
+    const attribution = denylistAllowed(c);
     for (const [i, rule] of rules.entries()) {
       const name = rule.name ?? `content rule ${i + 1}`;
       const re = regex(rule.pattern, name, rule.flags ?? '');
@@ -107,6 +146,7 @@ export function scanContent(repo, mode, config) {
       const outPaths = matcher(rule.skip_paths ?? []);
       for (const r of rows) {
         if (!inPaths(r.path) || outPaths(r.path)) continue;
+        if (rule.denylist && attribution(r)) continue;
         const text = allow.reduce((t, a) => t.replace(a, ''), r.text);
         if (re.test(text)) lines.push(`${r.path}:${r.line}: ${name}`);
       }

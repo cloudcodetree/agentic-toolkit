@@ -182,12 +182,12 @@ test('commit-msg: a path that asks for a trailer, and attribution stripped when 
 
 test('commit-msg: a message that names a denylist entry is refused', () => {
   const dir = hooked({ content: { denylist_file: '../denylist.txt' } });
-  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'project codename|bluebird\n');
+  writeFileSync(path.join(dir, '..', 'denylist.txt'), 'bluebird\n');
   put(dir, 'a.txt', '1\n');
   git(dir, 'add', '-A');
   const refused = g(dir, ['commit', '-m', 'port the Bluebird parser']);
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /BLOCKED: this commit message names project codename/);
+  assert.match(refused.out, /BLOCKED: this commit message names denylist entry \(line 1\)/);
   assert.ok(!/bluebird/i.test(refused.out.replace(/denylist/g, '')));
   assert.equal(g(dir, ['commit', '-m', 'port the parser']).code, 0);
 });
@@ -308,6 +308,48 @@ test('pre-push: the project\'s checks block a push, and a passed tree is not che
   assert.equal(again.code, 0, again.out);
   assert.match(again.out, /checks passed already for tree/);
   assert.equal(readFileSync(counter, 'utf8').split('\n').filter(Boolean).length, 2, 'the broken run and the first fixed run');
+});
+
+test('pre-push: a passed run is not reused after the message is amended or the denylist changes', () => {
+  const counter = path.join(tempDir(), 'runs');
+  const dir = hooked({ pre_push: { commands: [`echo run >> ${counter}`] }, content: { denylist_file: '../terms.txt' } });
+  const terms = path.join(dir, '..', 'terms.txt');
+  writeFileSync(terms, 'bluebird\n');
+  const runs = () => readFileSync(counter, 'utf8').split('\n').filter(Boolean).length;
+  put(dir, 'a.js', 'export const a = 1;\n');
+  git(dir, 'add', '-A'); g(dir, ['commit', '-q', '-m', 'a']);
+  assert.equal(g(dir, ['push', 'origin', 'main'], { PATH: withClaude(FAIL) }).code, 1);
+  const same = g(dir, ['push', 'origin', 'main'], { PATH: withClaude(FAIL) });
+  assert.match(same.out, /checks passed already/, 'the same commits and lists are not checked twice');
+  assert.equal(runs(), 1);
+  g(dir, ['commit', '-q', '--amend', '-m', 'a, reworded']);
+  const amended = g(dir, ['push', 'origin', 'main'], { PATH: withClaude(FAIL) });
+  assert.ok(!/checks passed already/.test(amended.out), amended.out);
+  assert.equal(runs(), 2, 'an amended message is a new commit, checked again');
+  writeFileSync(terms, 'bluebird\nnightjar\n');
+  g(dir, ['push', 'origin', 'main'], { PATH: withClaude(FAIL) });
+  assert.equal(runs(), 3, 'a changed denylist checks the same commits again');
+});
+
+test('pre-push: SKIP_REVIEW still refuses a denylist term in a commit message', () => {
+  const dir = hooked({ content: { denylist_file: '../terms.txt' } });
+  writeFileSync(path.join(dir, '..', 'terms.txt'), 'bluebird\n');
+  put(dir, 'a.txt', '1\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--no-verify', '-m', 'port the Bluebird parser');
+  const r = g(dir, ['push', 'origin', 'main'], { PATH: BARE_PATH, SKIP_REVIEW: '1' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /message: denylist entry/);
+  assert.ok(!/bluebird/i.test(r.out), r.out);
+});
+
+test('pre-push: a pushed commit whose settings cannot be read is refused', () => {
+  const dir = hooked({ pre_push: { commands: ['true'] } });
+  put(dir, '.claude/quality-ci-gates.json', '{ "pre_push": { "commands": [], } }\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--no-verify', '-m', 'break the settings');
+  const r = g(dir, ['push', 'origin', 'main'], { PATH: withClaude(PASS) });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /cannot be read/);
+  assert.ok(!/passed for/.test(r.out), r.out);
 });
 
 test('post-merge: a changed lockfile gets its install', () => {
