@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { lintPlugin, loadBanned } from '../src/lint.mjs';
+import { lintPlugin } from '../src/lint.mjs';
+import { loadTerms } from '../src/public.mjs';
 
 const AGENT = `---
 name: reviewer
@@ -152,13 +153,14 @@ test('a plugin with hooks needs wiring and tests', () => {
   assert.deepEqual(fx.lint(), []);
 });
 
-test('private terms and emojis are reported with their line, and the author field is exempt', () => {
+test('private terms and emojis are reported by file and line, the term is never printed, and the author field is exempt', () => {
   const fx = fixture();
   fx.put('tools/harvest/.data/banned-terms.txt', '# private names\nacme\njane private\n');
   fx.put('plugins/demo/demo-kit/commands/review.md', '---\ndescription: Review the diff.\n---\n\n1. Ask Acme.\n2. Done \u{1F389}\n');
-  assert.deepEqual(fx.lint({ banned: loadBanned(fx.repo) }), [
-    'demo-kit/commands/review.md:5: private or banned term "Acme"',
+  const problems = fx.lint({ banned: loadTerms(fx.repo, {}) });
+  assert.deepEqual(problems, [
+    'demo-kit/commands/review.md:5: private term',
     'demo-kit/commands/review.md:6: emoji',
   ]);
-  assert.equal(loadBanned(fixture().repo), null);
+  assert.doesNotMatch(problems.join('\n'), /acme|jane/i);
 });

@@ -1,7 +1,7 @@
 // Lint a plugin against plugins/CONVENTIONS.md. Returns a list of problems, empty when clean.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DATA_DIR, parseFrontmatter } from './harvest.mjs';
+import { parseFrontmatter } from './harvest.mjs';
 
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{2B55}]/u;
 const TEXT_EXT = new Set(['.md', '.json', '.js', '.mjs', '.sh', '.py', '.txt', '.yaml', '.yml', '']);
@@ -34,16 +34,9 @@ function walk(dir) {
   return out;
 }
 
-// One private term per line in tools/harvest/.data/banned-terms.txt, each a regular expression.
-// The file is optional and gitignored: it names what must never appear in a tracked plugin.
-export function loadBanned(repoRoot) {
-  const file = path.join(repoRoot, DATA_DIR, 'banned-terms.txt');
-  if (!fs.existsSync(file)) return null;
-  const terms = fs.readFileSync(file, 'utf8').split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
-  return terms.length ? new RegExp(terms.join('|'), 'i') : null;
-}
-
-// `rel` is the plugin's folder under plugins/: <domain>/<plugin>.
+// `rel` is the plugin's folder under plugins/: <domain>/<plugin>. `banned` is the private-terms
+// pattern from loadTerms in public.mjs. A hit names the file and line, never the term, so a CI log
+// cannot leak it.
 export function lintPlugin(repoRoot, rel, { banned = null, marketplace = null } = {}) {
   const root = path.join(repoRoot, 'plugins', rel);
   const [domain, name] = rel.split('/');
@@ -80,8 +73,7 @@ export function lintPlugin(repoRoot, rel, { banned = null, marketplace = null } 
     // The author field is deliberate attribution, not a leak.
     const scan = rel === manifestRel ? text.replace(/"author"\s*:\s*\{[^}]*\}/, '"author": {}') : text;
     scan.split('\n').forEach((line, index) => {
-      const hit = banned?.exec(line);
-      if (hit) bad(`${rel}:${index + 1}`, `private or banned term "${hit[0]}"`);
+      if (banned?.test(line)) bad(`${rel}:${index + 1}`, 'private term');
       if (EMOJI.test(line)) bad(`${rel}:${index + 1}`, 'emoji');
     });
 
