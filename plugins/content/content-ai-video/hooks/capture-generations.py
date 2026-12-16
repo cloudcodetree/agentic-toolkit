@@ -354,7 +354,7 @@ def find_urls(text):
 
 # The ledger is usually committed, so it never holds the submit command or anything taken from it
 # freely. Each line keeps an allowlist only: the program name from the match, the setting when it is one the
-# project lists in hooks.capture.settings, the result URL as host and a hash (see plain_url),
+# project lists in hooks.capture.settings, the result URL as a hash and its extension (see plain_url),
 # and the local path. Every other argument is dropped, so no quoting, nesting or spelling of a
 # secret can reach the file.
 PROGRAM_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
@@ -388,40 +388,17 @@ def setting_of(command, match, known):
     return "unknown"
 
 
-SAFE_NAME = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*\.(?:" + MEDIA + r")")
-SAFE_NAME_MAX = 40
+MEDIA_END = re.compile(r"\.(" + MEDIA + r")$", re.IGNORECASE)
 
 
-def safe_word(word):
-    """A short word of a file or host name that does not look generated."""
-    if len(word) > 12:
-        return False
-    if len(word) >= 8 and re.fullmatch(r"[0-9a-f]+", word, re.IGNORECASE):
-        return False
-    if len(word) > 6 and re.search(r"[a-z]", word, re.IGNORECASE) and re.search(r"\d", word):
-        return False
-    return True
-
-
-def safe_host(host):
-    return bool(host) and all(safe_word(w) for label in host.split(".") for w in label.split("-") if w)
-
-
-def plain_url(url, ext):
-    """The result URL as the ledger keeps it. A path segment, a ';' parameter, a query, a fragment
-    or a host label can carry a token, so by default only the host and a 16-character sha256 of
-    the whole URL are kept, with the media extension. The file name is kept only when it is a
-    short plain lowercase name; the host is dropped when a label looks generated."""
-    digest = "sha256-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16] + "." + ext
-    parts = urllib.parse.urlsplit(url)
-    host = parts.netloc.rsplit("@", 1)[-1].lower()
-    if not safe_host(host):
-        return digest
-    last = parts.path.rsplit("/", 1)[-1].split(";", 1)[0]
-    words = re.split(r"[-_]", last.rsplit(".", 1)[0])
-    if len(last) <= SAFE_NAME_MAX and SAFE_NAME.fullmatch(last) and all(safe_word(w) for w in words):
-        return f"{parts.scheme}://{host}/{last}"
-    return f"{parts.scheme}://{host}/{digest}"
+def plain_url(url):
+    """The result URL as the ledger keeps it: `sha256:` and the first 16 hex characters of the
+    sha256 of the whole URL, then the extension when the last path segment ends in a media one.
+    Any part of a URL can carry a token, so no scheme, host, path or name is kept."""
+    digest = "sha256:" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    last = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1].split(";", 1)[0]
+    m = MEDIA_END.search(last)
+    return digest + "." + m.group(1).lower() if m else digest
 
 
 def is_link(path):
@@ -559,7 +536,7 @@ def capture(event, started):
             pending.append(url)
         if ledger_ok:
             ledger_ok = append_ledger(project_dir, cfg["ledger"], {
-                "time": now, "program": program, "setting": setting, "url": plain_url(url, ext),
+                "time": now, "program": program, "setting": setting, "url": plain_url(url),
                 "local_path": local, "source": "capture-hook"})
 
     parts = [f"content-ai-video: {len(urls)} result(s) from {setting}."]
