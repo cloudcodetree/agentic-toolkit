@@ -2,7 +2,7 @@
 // folder they load, read and answer as the README says.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
@@ -31,6 +31,11 @@ test('copying never overwrites: it keeps, or writes beside with --beside', () =>
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /wrote beside\s+e2e\/judge-rules.md.new/);
   assert.equal(readFileSync(join(project, 'e2e/judge-rules.md'), 'utf8'), 'my rules\n');
+  writeFileSync(join(project, 'e2e/judge-rules.md.new'), 'my half-done merge\n');
+  const third = spawnSync(process.execPath, [SCRIPT, '--to', project, '--beside'], { encoding: 'utf8' });
+  assert.equal(third.status, 0, third.stderr);
+  assert.match(third.stdout, /kept \(exists\)\s+e2e\/judge-rules.md.new/);
+  assert.equal(readFileSync(join(project, 'e2e/judge-rules.md.new'), 'utf8'), 'my half-done merge\n', 'a .new file is never overwritten');
 });
 
 test('a dry run writes nothing, and --no-ci leaves the workflow out', () => {
@@ -93,11 +98,15 @@ function stepScript(name) {
   return body.join('\n');
 }
 
-test('the workflow does not keep the checkout token and tells the user to pin actions by SHA', () => {
+test('the workflow does not keep the checkout token and pins every action by full commit SHA', () => {
   const workflow = readFileSync(WORKFLOW, 'utf8');
   assert.match(workflow, /uses: actions\/checkout@[^\n]*\n\s+with:\n\s+persist-credentials: false/);
-  assert.match(workflow, /full commit SHA/);
-  assert.doesNotMatch(workflow, /@[0-9a-f]{40}\b/, 'no SHA is invented for the user');
+  const uses = [...workflow.matchAll(/^\s*-?\s*uses:\s*(\S+)(.*)$/gm)];
+  assert.ok(uses.length >= 3);
+  for (const [, ref, rest] of uses) {
+    assert.match(ref, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${ref} is pinned by a full commit SHA`);
+    assert.match(rest, /^\s+# v\d+\.\d+\.\d+$/, `${ref} names its version in a trailing comment`);
+  }
 });
 
 test('the plugin is fetched at a commit from E2E_PLUGIN_REF, never the default branch', () => {

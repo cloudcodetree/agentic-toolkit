@@ -5,9 +5,16 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlin
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 import { gitInit, gitCommit } from './helpers.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
+
+/** The ledger's url field: a 16-character sha256 of the whole URL, then the media extension when
+ * the last path segment ends in one. No scheme, host or name. */
+function hashed(url, ext) {
+  return 'sha256:' + createHash('sha256').update(url).digest('hex').slice(0, 16) + (ext ? `.${ext}` : '')
+}
 const hook = join(here, '..', 'hooks', 'capture-generations.py')
 const TRUST = join(here, '..', 'bin', 'ai-video-trust')
 const MATCH = 'gen-tool create'
@@ -67,7 +74,7 @@ function context(res) {
 }
 
 test('downloads each result with the project fetch command and logs it', () => {
-  const dir = project(capture())
+  const dir = project(capture({ settings: ['still-model'] }))
   const out = 'Job done: https://cdn.example.test/a/one.png and https://cdn.example.test/b/two.mp4?sig=1'
   const res = run(bash(`${MATCH} still-model --prompt "x"`, out), dir)
   assert.equal(res.status, 0, res.stderr)
@@ -77,7 +84,8 @@ test('downloads each result with the project fetch command and logs it', () => {
   const lines = ledger(dir)
   assert.equal(lines.length, 2)
   assert.equal(lines[0].setting, 'still-model')
-  assert.equal(lines[0].url, 'https://cdn.example.test/a/one.png')
+  assert.equal(lines[0].url, hashed('https://cdn.example.test/a/one.png', 'png'))
+  assert.equal(lines[1].url, hashed('https://cdn.example.test/b/two.mp4?sig=1', 'mp4'))
   assert.match(lines[0].local_path, /^out\/\d{8}_\d{6}_0\.png$/)
   assert.equal(readFileSync(join(dir, lines[0].local_path), 'utf8'), 'bytes of https://cdn.example.test/a/one.png')
   assert.match(context(res), /Saved: out\//)
@@ -260,7 +268,7 @@ test('writes each ledger line as its result finishes, so a killed hook keeps the
   assert.equal(res.status, null, 'the hook was killed')
   const lines = ledger(dir)
   assert.equal(lines.length, 1)
-  assert.equal(lines[0].url, 'https://cdn.example.test/fast.png')
+  assert.equal(lines[0].url, hashed('https://cdn.example.test/fast.png', 'png'))
   rmSync(dir, { recursive: true })
 })
 
@@ -292,3 +300,121 @@ test('fails open on malformed settings and non-JSON stdin', () => {
   assert.match(res2.stderr, /not JSON/)
   rmSync(dir, { recursive: true })
 })
+
+// The ledger is a project file that is usually committed, so it keeps an allowlist and never the
+// submit command. Each case hides a secret in a way that beat an earlier redaction, and the whole
+// record is searched for it. Fixtures are joined from parts so no secret-shaped string sits here.
+const KEY = ['sk', 'live', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('-')
+const JWT = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiIxMjMifQ', 'c2lnbmF0dXJlLXZhbHVl'].join('.')
+
+/** The one ledger line written for `command`, and its raw JSON text. */
+function logged(command, { stdout = 'url: https://cdn.example.test/x.jpg', settings = ['m1'] } = {}) {
+  const dir = project({ hooks: { capture: { match: MATCH, settings } } })
+  try {
+    const res = run(bash(command, stdout), dir)
+    assert.equal(res.status, 0, res.stderr)
+    const text = readFileSync(join(dir, 'production/generations.jsonl'), 'utf8')
+    const lines = text.trim().split('\n')
+    assert.equal(lines.length, 1)
+    return { line: JSON.parse(lines[0]), text, context: context(res) }
+  } finally { rmSync(dir, { recursive: true }) }
+}
+
+test('a ledger line holds only the allowlisted fields', () => {
+  const { line } = logged(`GEN_API_KEY=${KEY} ${MATCH} m1 "a red kite" --api-key ${KEY} --steps 30`)
+  assert.deepEqual(Object.keys(line).sort(), ['local_path', 'program', 'setting', 'source', 'time', 'url'])
+  assert.equal(line.program, 'gen-tool')
+  assert.equal(line.setting, 'm1')
+  assert.equal(line.url, hashed('https://cdn.example.test/x.jpg', 'jpg'))
+})
+
+test('no secret reaches the ledger, however the command hides it', () => {
+  const nl = '\\\n'
+  const cases = [
+    `${MATCH} m1 --api-key ${KEY}`,
+    `${MATCH} m1 --header=Authorization:\\ Bearer\\ ${JWT}`,
+    `${MATCH} m1 -H'X-Api-Key: ${KEY}'`,
+    `${MATCH} m1 --callback=https://hooks.example.test/x?token=${KEY}`,
+    `${MATCH} m1 --data='{"api_key":"${KEY}"}'`,
+    `bash -c "${MATCH} m1 --api-key ${KEY}"`,
+    `${MATCH} m1 --note "$(printf ${KEY})"`,
+    `${MATCH} m1 --note \`printf ${KEY}\``,
+    `${MATCH} m1 --api-key ${KEY.slice(0, 9)}${nl}${KEY.slice(9)}`,
+    `${MATCH} m1 --secret-flag --api-key ${KEY}`,
+    `${MATCH} m1 -u user:${KEY}`,
+    `${MATCH} m1 --api-key "unterminated ${KEY}`,
+    `${MATCH} ${KEY} m1`,
+    `${MATCH} --token=${KEY} m1`,
+  ]
+  for (const command of cases) {
+    const { text } = logged(command)
+    assert.ok(!text.includes(KEY) && !text.includes(JWT) && !text.includes(KEY.slice(9)), `leaked by: ${command}\n${text}`)
+  }
+})
+
+test('the setting is logged only when the project lists it', () => {
+  assert.equal(logged(`${MATCH} m1`).line.setting, 'm1')
+  assert.equal(logged(`${MATCH} m1`, { settings: [] }).line.setting, 'unknown')
+  assert.equal(logged(`${MATCH} m2`).line.setting, 'unknown')
+  assert.equal(logged(`/usr/local/bin/${MATCH} m1`).line.setting, 'm1', 'a full path to the program still matches')
+  assert.equal(logged(`/usr/local/bin/other-tool create m1 ${MATCH}`).line.setting, 'unknown')
+  const { line, context: said } = logged(`${MATCH} ${KEY} m1`)
+  assert.equal(line.setting, 'unknown')
+  assert.ok(!said.includes(KEY), 'the reminder to Claude does not name it either')
+})
+
+// Every URL is logged as a hash and the media extension, nothing else. Each case below beat an
+// earlier filter that kept part of the URL; the whole record is searched for the hidden value.
+test('the result URL is logged as a hash and the media extension only, however it hides a token', () => {
+  const HEX = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c'].join('')
+  const UUID = ['3f2b8c1e', '9d4a', '4b7e', 'a1c2', 'd3e4f5a6b7c8'].join('-')
+  const lower = ['qk3j9x', 'm2p7wz', 'r8tn4v'].join('')
+  const grouped = ['qk3j', 'x9m2', 'p7wz', 'r8tn'].join('-')
+  const cases = [
+    [`https://user:pw-in-url@cdn.example.test/t/${KEY}/x.jpg?sig=${KEY}&exp=1#frag`, 'jpg', ['pw-in-url', KEY]],
+    [`https://cdn.example.test/out/${HEX}.png`, 'png', [HEX]],
+    [`https://cdn.example.test/out/${UUID}.mp4`, 'mp4', [UUID]],
+    [`https://cdn.example.test/out/${KEY.slice(8)}.jpg`, 'jpg', [KEY.slice(8)]],
+    [`https://cdn.example.test/out/${lower}.jpg`, 'jpg', [lower]],
+    [`https://cdn.example.test/out/${lower.slice(0, 10)}.jpg`, 'jpg', [lower.slice(0, 10)]],
+    ['https://cdn.example.test/out/deadbeefcafe.jpg', 'jpg', ['deadbeefcafe']],
+    [`https://cdn.example.test/out/${['tok1', 'part2', 'sig3'].join('.')}?format=x.mp4`, '', ['tok1', 'part2']],
+    [`https://cdn.example.test/out/${KEY.slice(8, 20)}.${KEY.slice(20)}.mp4`, 'mp4', [KEY.slice(8, 20)]],
+    [`https://cdn.example.test/out/${'a'.repeat(41)}.png`, 'png', ['a'.repeat(41)]],
+    [`https://cdn.example.test/out;jsessionid=${KEY}/x.jpg`, 'jpg', [KEY]],
+    [`https://cdn.example.test/out/${grouped}.jpg`, 'jpg', [grouped, 'qk3j']],
+    [`https://${grouped}.cdn.example.test/x.jpg`, 'jpg', [grouped, 'qk3j']],
+    [`https://${KEY.slice(8)}.cdn.example.test/x.jpg`, 'jpg', [KEY.slice(8)]],
+    [`https://cdn.example.test/u/user:${lower}@cdn.example.test/x.jpg`, 'jpg', [lower, 'user:']],
+    [`https://cdn.example.test/u/${lower}@x.jpg`, 'jpg', [lower]],
+    [`https://cdn.example.test/out/Shot.JPG`, 'jpg', ['Shot']],
+    ['https://cdn.example.test/out/final-cut_v2.mp4', 'mp4', ['final-cut']],
+  ]
+  for (const [url, ext, hidden] of cases) {
+    const { line, text } = logged(`${MATCH} m1`, { stdout: `url: ${url}` })
+    assert.equal(line.url, hashed(url, ext), url)
+    for (const part of [...hidden, 'cdn.example.test', 'https']) assert.ok(!text.includes(part), `${url} leaked ${part}`)
+  }
+})
+
+test('a URL that cannot be parsed is logged as a bare hash and does not stop the next result', () => {
+  const dir = project({ hooks: { capture: { match: MATCH, settings: ['m1'] } } })
+  try {
+    const res = run(bash(`${MATCH} m1`, 'https://[oops/x.jpg https://cdn.example.test/y.png'), dir)
+    assert.equal(res.status, 0, res.stderr)
+    assert.deepEqual(ledger(dir).map((l) => l.url), [
+      hashed('https://[oops/x.jpg', ''),
+      hashed('https://cdn.example.test/y.png', 'png'),
+    ])
+    assert.match(context(res), /Not downloaded/)
+  } finally { rmSync(dir, { recursive: true }) }
+})
+
+test('the program is the first word of the configured match, never a word of the command', () => {
+  assert.equal(logged(`A=1 B=2 /usr/local/bin/${MATCH} m1`).line.program, 'gen-tool')
+  const { line, text } = logged(`KEY=$(echo ${KEY} | cat) ${MATCH} m1`)
+  assert.equal(line.program, 'gen-tool')
+  assert.ok(!text.includes(KEY))
+  assert.ok(!logged(`'${KEY}/x y' ${MATCH} m1`).text.includes(KEY))
+})
+

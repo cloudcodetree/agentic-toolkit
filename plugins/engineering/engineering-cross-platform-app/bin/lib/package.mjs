@@ -1,13 +1,14 @@
 // Desktop packages: fill a packaging template with an environment's identity, and check a Linux
 // package folder or a macOS app bundle before it is signed, notarized or uploaded.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { machoArchs, readElf } from './binary.mjs';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
 import { identity, loadTable } from './env.mjs';
 import { readPlist } from './plist.mjs';
+import { createFile, lexists, realDir } from './safe-write.mjs';
 
 // What each value may hold: these land inside XML, shell strings and installer scripts.
 const SHAPES = {
@@ -78,13 +79,35 @@ export function linuxProblems(dir, { maxMiB = null, scheme = null, home = homedi
   return problems;
 }
 
+const inside = (base, path) => {
+  const rel = relative(base, path);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+/** Throws when an output outside the project goes through a symlink. Only the system's own
+ *  links (SYSTEM_LINKS in safe-write.mjs, such as /var and /tmp on macOS) may be on the way. */
+export function refuseRedirect(full, fsx) {
+  realDir(dirname(full), fsx);
+}
+
+/** Writes `--out` as a new file: no link is followed, inside the project or outside it. */
+export function writeOut(out, text, root, mode) {
+  const full = resolve(out);
+  if (lexists(full)) throw new Error(`${out} exists: remove it first`);
+  if (inside(resolve(root), full)) createFile(full, text, { root, mode });
+  else {
+    refuseRedirect(full);
+    createFile(full, text, { mode });
+  }
+}
+
 function codesignEntitlements(app) {
   // An absolute path never starts with "-", so codesign cannot read it as an option.
   const result = spawnSync('codesign', ['-d', '--entitlements', ':-', resolve(app)], { encoding: 'utf8' });
   if (result.error || result.status !== 0 || !result.stdout.includes('<plist')) return null;
   const dir = mkdtempSync(join(tmpdir(), 'xplat-ent-'));
   try {
-    writeFileSync(join(dir, 'e.plist'), result.stdout);
+    createFile(join(dir, 'e.plist'), result.stdout);
     return readPlist(join(dir, 'e.plist'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -162,8 +185,7 @@ export async function main(argv) {
       }
       const out = fillTemplate(readFileSync(target, 'utf8'), values);
       if (options.out) {
-        if (existsSync(options.out)) throw new Error(`${options.out} exists: remove it first`);
-        writeFileSync(options.out, out, { mode: statSync(target).mode });
+        writeOut(options.out, out, root, statSync(target).mode);
       } else process.stdout.write(out);
       return 0;
     }

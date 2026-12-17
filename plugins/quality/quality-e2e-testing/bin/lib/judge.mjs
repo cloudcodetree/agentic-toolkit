@@ -1,11 +1,12 @@
 // The judge: one headless Claude call per result folder. It reads that folder's screenshots and
 // marks each checkpoint pass or doubt, and verdicts.json is written beside result.json.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { resultDirs } from './run-dir.mjs';
+import { refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAX_REPLY = 16 * 1024 * 1024;
@@ -52,12 +53,13 @@ export function readVerdicts(stdout, ids) {
   return { ok: true, verdicts: ids.map(id => byId.get(id)), usage: reply.usage ?? null };
 }
 
-/** One result judged. `ask(dir)` is the Claude call; it is asked at most twice. */
-export async function judge(result, dir, ask) {
+/** One result judged. `ask(dir)` is the Claude call; it is asked at most twice. `root` is the
+ *  trusted folder above `dir`: no link between it and the written file is followed. */
+export async function judge(result, dir, ask, root) {
   const checkpoints = checkpointsOf(result);
   if (checkpoints.length === 0) return { judged: true, verdicts: [] };
   const ids = checkpoints.map(c => c.id);
-  writeFileSync(join(dir, 'judge-input.md'), inputText(checkpoints));
+  safeWrite(join(dir, 'judge-input.md'), inputText(checkpoints), { root });
   let why = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const read = readVerdicts(await ask(dir), ids);
@@ -107,10 +109,16 @@ export async function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
   const onlyAt = argv.indexOf('--only');
   const only = onlyAt >= 0 ? new Set(String(argv[onlyAt + 1] ?? '').split(',').filter(Boolean)) : null;
-  const runDir = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--only') ?? config.outDir;
-  const dirs = resultDirs(runDir).filter(d => !only || only.has(d.id));
+  const named = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--only') ?? config.outDir;
+  const { dir: runDir, root } = trustedPlace(config.root, named);
+  refuseLinks(runDir, root);
+  const links = [];
+  const dirs = resultDirs(runDir, links).filter(d => !only || only.has(d.id));
+  // A linked folder is never written into, and never passed over in silence.
+  for (const link of links) console.error(`e2e-judge: ${link} is a symlink, not judged. Remove the link and run again.`);
+  if (links.length) process.exitCode = 1;
   if (!dirs.length) {
-    console.log(`e2e-judge: no result.json under ${runDir}. Run e2e-run first.`);
+    console.log(`e2e-judge: no result.json under ${named}. Run e2e-run first.`);
     process.exitCode = 1;
     return;
   }
@@ -123,8 +131,8 @@ export async function main(argv, env = process.env) {
   });
   const tokens = { input: 0, output: 0 };
   await pool(dirs, Number(env.E2E_JUDGE_JOBS) || config.judge.jobs, async ({ id, size, dir }) => {
-    const verdicts = await judge(JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')), dir, ask);
-    writeFileSync(join(dir, 'verdicts.json'), JSON.stringify(verdicts, null, 2));
+    const verdicts = await judge(JSON.parse(readFileSync(join(dir, 'result.json'), 'utf8')), dir, ask, root);
+    safeWrite(join(dir, 'verdicts.json'), JSON.stringify(verdicts, null, 2), { root });
     const usage = verdicts.usage ?? {};
     tokens.input += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
     tokens.output += usage.output_tokens ?? 0;

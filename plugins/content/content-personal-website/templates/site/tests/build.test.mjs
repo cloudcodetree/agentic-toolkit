@@ -71,6 +71,23 @@ test('nothing of a private lesson reaches any built file, scripts included', { s
   assert.deepEqual(leaks, []);
 });
 
+test('headings never skip a level on any page', { skip }, () => {
+  const skips = [];
+  for (const file of pages()) {
+    const levels = [...readFileSync(file, 'utf8').matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
+    for (let i = 1; i < levels.length; i++) {
+      if (levels[i] > levels[i - 1] + 1) { skips.push(`${path.relative(out, file)}: h${levels[i - 1]} then h${levels[i]}`); break; }
+    }
+  }
+  assert.deepEqual(skips, []);
+});
+
+test('placeholder text uses the muted colour from the design tokens', { skip }, () => {
+  const cssDir = path.join(out, '_next', 'static', 'css');
+  const css = existsSync(cssDir) ? readdirSync(cssDir).map((f) => readFileSync(path.join(cssDir, f), 'utf8')).join('\n') : '';
+  assert.match(css, /placeholder\\:text-muted::placeholder\{[^}]*color:/, 'the search box sets placeholder:text-muted');
+});
+
 test('the build ships the security headers', { skip }, () => {
   assert.match(readFileSync(path.join(out, '_headers'), 'utf8'), /Content-Security-Policy:/);
 });

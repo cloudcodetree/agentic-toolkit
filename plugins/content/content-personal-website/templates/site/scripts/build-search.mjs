@@ -4,12 +4,12 @@
 //
 // public/search-index.json  one small record per post, lesson and project; no bodies
 // public/related.json       { postId: [nearest post ids] } by TF-IDF cosine
-import { writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   isMain, loadConfig, paths, projectHasPage, projectRoot, readPostBody, readPosts, stripMarkdown,
   tutorialFullTitle, visibleProjects, visibleTutorials,
 } from './lib/site.mjs';
+import { writeFileSafe } from './lib/write.mjs';
 
 const STOP = new Set('a an and are as at be but by for from has have i in is it its of on or that the this to was we were will with you your'.split(' '));
 
@@ -82,13 +82,12 @@ export function searchRecords(root = projectRoot(), env = process.env) {
 
 export function buildSearch(root = projectRoot(), env = process.env) {
   const out = paths(root).public;
-  mkdirSync(out, { recursive: true });
   const records = searchRecords(root, env);
-  writeFileSync(path.join(out, 'search-index.json'), JSON.stringify(records));
+  writeFileSafe(path.join(out, 'search-index.json'), JSON.stringify(records), root);
   const config = loadConfig(root);
   const posts = config.sections.includes('blog') ? readPosts(root) : [];
   const related = relatedPosts(posts, new Map(posts.map((p) => [p.id, readPostBody(p.id, root)])));
-  writeFileSync(path.join(out, 'related.json'), JSON.stringify(related));
+  writeFileSafe(path.join(out, 'related.json'), JSON.stringify(related), root);
   return { records: records.length, related: Object.keys(related).length };
 }
 

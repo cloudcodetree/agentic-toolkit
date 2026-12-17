@@ -1,11 +1,12 @@
 // The run's report: report.html and summary.md in the run folder, every video played in the page,
 // traces kept only where something was found, and the run's verdict as the exit code.
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { loadConfig } from './config.mjs';
 import { findingsOf } from './findings.mjs';
 import { trusted } from './judge.mjs';
 import { readRun } from './run-dir.mjs';
+import { linkOnPath, refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = value => String(value).replace(/[&<>"']/g, c => ESCAPES[c]);
@@ -111,19 +112,32 @@ export function markdown(summary) {
     'Open `report.html` in the run folder for the videos, screenshots and verdicts.', ''].join('\n');
 }
 
+/** Removes each file, skipping any with a link between `root` and it. Returns the skipped paths. */
+export function dropMedia(paths, root) {
+  const skipped = [];
+  for (const path of paths) {
+    if (linkOnPath(path, root)) skipped.push(path);
+    else rmSync(path, { force: true });
+  }
+  return skipped;
+}
+
 /** e2e-report [run folder] */
 export function main(argv, env = process.env) {
-  const runDir = argv.find(arg => !arg.startsWith('--')) ?? loadConfig(undefined, env).outDir;
+  const config = loadConfig(undefined, env);
+  const named = argv.find(arg => !arg.startsWith('--')) ?? config.outDir;
+  const { dir: runDir, root } = trustedPlace(config.root, named);
+  refuseLinks(runDir, root);
   const entries = readRun(runDir);
   if (!entries.length) {
-    console.log(`e2e-report: no result.json under ${runDir}. Run e2e-run first.`);
+    console.log(`e2e-report: no result.json under ${named}. Run e2e-run first.`);
     process.exitCode = 1;
     return;
   }
   const summary = summarize(entries);
-  writeFileSync(join(runDir, 'report.html'), html(summary));
-  writeFileSync(join(runDir, 'summary.md'), markdown(summary));
-  for (const path of mediaToDrop(summary)) rmSync(path, { force: true });
+  safeWrite(join(runDir, 'report.html'), html(summary), { root });
+  safeWrite(join(runDir, 'summary.md'), markdown(summary), { root });
+  for (const path of dropMedia(mediaToDrop(summary), root)) console.log(`report: kept ${path}: a link is on its path`);
   console.log(markdown(summary));
   console.log(`report: ${join(runDir, 'report.html')}`);
   process.exitCode = summary.exitCode;

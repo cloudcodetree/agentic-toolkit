@@ -2,6 +2,7 @@
 // Every bin script finds the project from its working directory and reads its settings here.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isInside, realOf } from './safe-write.mjs';
 
 export const CONFIG_FILE = '.claude/quality-e2e-testing.json';
 
@@ -103,6 +104,10 @@ export function loadConfig(root = findProject(), env = process.env) {
   const problems = problemsOf(config);
   if (problems.length) throw new Error(`${CONFIG_FILE}: ${problems.join('; ')}`);
   const e2eDir = resolve(root, config.dir);
+  // The settings file comes with the repository, so its folder must stay inside the project, real
+  // paths compared. A folder outside is set only by the person running: E2E_OUT or an argument.
+  const realE2e = realOf(e2eDir);
+  if (!realE2e || !isInside(realOf(root), realE2e)) throw new Error(`${CONFIG_FILE}: dir ${config.dir} is outside the project, through a link or a path. Point it at a folder inside the project`);
   const out = env.E2E_OUT ? resolve(root, env.E2E_OUT) : join(e2eDir, 'out', 'run');
   const canarySize = config.canary.size || ('phone' in config.sizes ? 'phone' : Object.keys(config.sizes)[0]);
   return {

@@ -4,13 +4,14 @@
 // Output is always a JPEG, at most --max pixels on its longest side, never enlarged,
 // with location and camera metadata removed. Uses sharp from the project when installed,
 // else the macOS sips tool.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { POST_ID, findRoot, loadSettings, parseArgs, slugify } from './common.mjs';
 import { postPaths, readIndex, writeIndex } from './publish.mjs';
+import { refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 
 const MAX_INPUT = 25_000_000;
 
@@ -117,14 +118,16 @@ async function resize(resizer, input, output, { max, quality, size, orientation 
   if (size && Math.max(size.width, size.height) > max) args.push('-Z', String(max));
   const r = spawnSync('sips', [...args, input, '--out', output], { encoding: 'utf8' });
   if (r.status !== 0 || !existsSync(output)) throw new Error(`sips could not convert ${path.basename(input)}: ${(r.stderr || '').trim()}`);
-  writeFileSync(output, stripJpegMetadata(readFileSync(output)));
+  safeWrite(output, stripJpegMetadata(readFileSync(output)));
 }
 
 export async function prepare(root, files, opts) {
   const resizer = findResizer(root);
   if (!resizer) throw new Error('no image tool found. Install sharp in the project (pnpm add -D sharp), or run on macOS where sips is built in');
-  const out = path.resolve(root, opts.out);
-  mkdirSync(out, { recursive: true });
+  // Inside the project every folder from the root down is checked; outside it, the folder is made
+  // a real path once with no link on the way.
+  const { dir: out, root: base } = trustedPlace(root, path.resolve(root, opts.out));
+  refuseLinks(out, base);
   const done = [];
   for (const file of files) {
     const stat = lstatSync(file);
@@ -136,15 +139,19 @@ export async function prepare(root, files, opts) {
     const id = slugify(files.length === 1 && opts.id ? opts.id : path.basename(file).replace(/\.[^.]+$/, ''));
     if (!POST_ID.test(id)) throw new Error(`cannot make a file name from ${path.basename(file)}; pass --id`);
     const target = path.join(out, `${id}.jpg`);
-    const tmp = path.join(os.tmpdir(), `site-images-${process.pid}-${id}.jpg`);
-    await resize(resizer, file, tmp, { max: opts.max, quality: opts.quality, size: dimensions(buf), orientation: kind === 'jpeg' ? jpegOrientation(buf) : 1 });
-    const result = readFileSync(tmp);
-    rmSync(tmp, { force: true });
+    // A private folder of its own, so no other user can plant a link at the converter's output.
+    const work = mkdtempSync(path.join(os.tmpdir(), 'site-images-'));
+    let result;
+    try {
+      const tmp = path.join(work, `${id}.jpg`);
+      await resize(resizer, file, tmp, { max: opts.max, quality: opts.quality, size: dimensions(buf), orientation: kind === 'jpeg' ? jpegOrientation(buf) : 1 });
+      result = readFileSync(tmp);
+    } finally { rmSync(work, { recursive: true, force: true }); }
     if (sniff(result) !== 'jpeg') throw new Error(`conversion of ${file} did not produce a JPEG`);
-    writeFileSync(target, result);
+    safeWrite(target, result, { root: base });
     done.push({ id, file: path.relative(root, target), bytes: result.length, ...(dimensions(result) || {}), before: buf.length });
   }
-  if (opts.manifest) writeFileSync(path.join(out, 'manifest.json'), `${JSON.stringify(done.map(({ id, bytes }) => ({ id, bytes })), null, 2)}\n`);
+  if (opts.manifest) safeWrite(path.join(out, 'manifest.json'), `${JSON.stringify(done.map(({ id, bytes }) => ({ id, bytes })), null, 2)}\n`, { root: base });
   return { done, resizer: resizer.name };
 }
 
@@ -190,7 +197,7 @@ export async function cli(argv) {
         const post = index.list.find((x) => x.id === args.post);
         if (!post) throw new Error(`no post with id ${args.post}`);
         post.image = `/${path.relative(pub, path.join(root, done[0].file)).split(path.sep).join('/')}`;
-        writeIndex(p.index, index.list, index.wrapped);
+        writeIndex(p.index, index.list, index.wrapped, root);
         console.log(`set image of ${post.id} to ${post.image}`);
       }
     } catch (e) { console.error(e.message); process.exitCode = 1; }

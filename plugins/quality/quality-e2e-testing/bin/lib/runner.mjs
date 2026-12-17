@@ -2,8 +2,8 @@
 // <run>/<scenario>/<size>/ as result.json, check-NN.png screenshots, a video and a trace. A run
 // that finishes exits 0 whatever the app did. What the app did is data in result.json, read later
 // by the findings, the judge and the report. Only a broken runner exits non-zero.
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { behindWanted, newContextWithId, newPageBehind } from './behind.mjs';
 import { loadConfig, targetOrigins } from './config.mjs';
@@ -13,6 +13,7 @@ import { browserMissing, loadChromium } from './playwright.mjs';
 import { CANARY_ID, readStep } from './scenario.mjs';
 import { pick } from './scenarios.mjs';
 import { safeUrl, redactUrlsIn } from './redact.mjs';
+import { refuseLinks, safeWrite, trustedPlace } from './safe-write.mjs';
 import { refusal, startServer } from './serve.mjs';
 import { stepsLine } from './steps.mjs';
 
@@ -165,6 +166,7 @@ async function drive(page, scenario, dir, result, state, ctx) {
  *  would vanish from the report. */
 export async function record(browser, { scenario, size }, ctx) {
   const dir = join(ctx.outDir, scenario.id, size);
+  refuseLinks(dir, ctx.root);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const shape = ctx.sizes[size];
@@ -194,7 +196,7 @@ export async function record(browser, { scenario, size }, ctx) {
   } finally {
     clearTimeout(timer);
     state.stopped = true;
-    const save = () => writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2));
+    const save = () => safeWrite(join(dir, 'result.json'), JSON.stringify(result, null, 2), { root: ctx.root });
     result.endedAt = Date.now();
     save();
     await capped(context.tracing.stop({ path: join(dir, 'trace.zip') }), CLOSE_MS);
@@ -206,6 +208,21 @@ export async function record(browser, { scenario, size }, ctx) {
     save();
   }
   return result;
+}
+
+/** Makes the run folder `place.dir` ready: emptied unless `keep`. The last folder is made without
+ *  `recursive`, so a path that appears between the removal and the creation fails with EEXIST.
+ *  Then it must be a real folder, owned by this user, before anything is recorded in it. */
+export function prepareOut(place, keep) {
+  if (resolve(place.root) === resolve(place.dir)) throw new Error(`the trusted root of ${place.dir} must be a strict ancestor of it`);
+  refuseLinks(place.dir, place.root);
+  if (!keep) rmSync(place.dir, { recursive: true, force: true });
+  refuseLinks(dirname(place.dir), place.root);
+  mkdirSync(dirname(place.dir), { recursive: true });
+  try { mkdirSync(place.dir); } catch (error) { if (!(keep && error.code === 'EEXIST')) throw error; }
+  const stat = lstatSync(place.dir);
+  const mine = typeof process.getuid !== 'function' || stat.uid === process.getuid();
+  if (stat.isSymbolicLink() || !stat.isDirectory() || !mine) throw new Error(`${place.dir} is not a real folder owned by you. Refusing to record into it`);
 }
 
 /** The project's stand-in module: { hosts, answer }, or null when it names none. */
@@ -222,6 +239,10 @@ export async function loadStandin(config) {
  *  run folder; without it the folder is emptied first, so old results are never judged again. */
 export async function main(argv, env = process.env) {
   const config = loadConfig(undefined, env);
+  // The output folder is emptied and written below: refuse a link on its path before anything runs.
+  // From here on only `out.dir` is used: outside the project it is the checked real path.
+  const out = trustedPlace(config.root, config.outDir);
+  refuseLinks(out.dir, out.root);
   const targetName = env.E2E_TARGET || 'local';
   const target = config.targets[targetName];
   if (!target) throw new Error(`no target ${targetName} in the settings (targets: ${Object.keys(config.targets).join(', ')})`);
@@ -237,8 +258,7 @@ export async function main(argv, env = process.env) {
   const standin = await loadStandin(config);
   const initScripts = config.initScripts.map(path => config.inE2e(path));
   for (const path of initScripts) if (!existsSync(path)) throw new Error(`the init script ${relative(config.root, path)} does not exist`);
-  if (!argv.includes('--keep')) rmSync(config.outDir, { recursive: true, force: true });
-  mkdirSync(config.outDir, { recursive: true });
+  prepareOut(out, argv.includes('--keep'));
 
   let server = null, baseURL = target.baseURL;
   if (target.serve) {
@@ -260,7 +280,7 @@ export async function main(argv, env = process.env) {
     throw error;
   }
   const ctx = {
-    outDir: config.outDir, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
+    outDir: out.dir, root: out.root, sizes: config.sizes, baseURL, target: targetName, start: target.start ?? '/', locale: config.locale,
     permissions: config.permissions, allow: target.allow ?? [], standin, initScripts, timeoutMs: Number(env.E2E_TIMEOUT_MS) || config.timeoutMs,
     cpuSlowdown: Number(env.E2E_CPU_SLOWDOWN) || 0, behind: behindWanted(env, process.platform, headless), filesDir: config.e2eDir,
   };
@@ -273,5 +293,5 @@ export async function main(argv, env = process.env) {
     await capped(browser.close(), CLOSE_MS);
     server?.close();
   }
-  console.log(`[e2e] ${jobs.length} runs recorded in ${relative(config.root, config.outDir)}. A finished run is not a passing run: judge it, then report.`);
+  console.log(`[e2e] ${jobs.length} runs recorded in ${relative(config.root, out.dir)}. A finished run is not a passing run: judge it, then report.`);
 }

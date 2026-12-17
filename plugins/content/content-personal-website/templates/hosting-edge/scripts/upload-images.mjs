@@ -8,7 +8,7 @@
 // The prepared folder is treated as data from elsewhere. Only ids of existing
 // posts, regular files, bounded JPEGs and sizes that match the manifest pass.
 // The destination URL is built here, never read from the folder.
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,6 +35,28 @@ export function verify(dir, manifest, posts) {
   });
 }
 
+/** Throws when `file`, or a folder between `root` and it, is a symlink, or when it is outside
+ *  `root`. Every component is checked with lstat, so a linked folder cannot redirect the write. */
+export function refuseLinks(file, root) {
+  const rel = path.relative(path.resolve(root), path.resolve(file));
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`${file} is outside ${root}`);
+  let at = path.resolve(root);
+  for (const part of rel.split(path.sep)) {
+    at = path.join(at, part);
+    let stat;
+    try { stat = lstatSync(at); } catch { return; }
+    if (stat.isSymbolicLink()) throw new Error(`${at} is a symlink. Refusing to write through it. Remove the link and run again.`);
+  }
+}
+
+/** Rewrites the post index under `root`. Every folder on the way is checked, and O_NOFOLLOW
+ *  closes the gap between the check and the open. */
+export function saveIndex(file, posts, root) {
+  refuseLinks(file, root);
+  const fd = openSync(file, constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0));
+  try { writeFileSync(fd, `${JSON.stringify(posts, null, 2)}\n`); } finally { closeSync(fd); }
+}
+
 export async function upload(items, { bucket, accountId, token, fetchImpl = fetch }) {
   for (const item of items) {
     const res = await fetchImpl(`${API}/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(item.key)}`, {
@@ -46,24 +68,26 @@ export async function upload(items, { bucket, accountId, token, fetchImpl = fetc
   }
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+/** upload-images <dir> --bucket <name> --base <url> [--dry-run], run from the project root. */
+export async function main(args = process.argv.slice(2), { cwd = process.cwd(), env = process.env, fetchImpl = fetch } = {}) {
   const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
-  const dir = path.resolve(args[0] || '.prepared-images');
+  const dir = path.resolve(cwd, args[0] || '.prepared-images');
   const bucket = value('--bucket');
   const base = (value('--base') || '').replace(/\/+$/, '');
   if (!bucket || !/^https:\/\/[^/]+$/.test(base)) { console.error('usage: upload-images.mjs <dir> --bucket <name> --base https://images.example.com [--dry-run]'); process.exit(2); }
-  const indexFile = path.resolve('content/posts/index.json');
+  const indexFile = path.resolve(cwd, 'content/posts/index.json');
+  // The index is written after the upload: refuse a link on its path before anything is sent.
+  refuseLinks(indexFile, cwd);
   const posts = JSON.parse(readFileSync(indexFile, 'utf8'));
   const items = verify(dir, JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8')), posts);
   if (args.includes('--dry-run')) { console.log(`would upload ${items.length} images to ${bucket}`); return; }
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const token = env.CLOUDFLARE_API_TOKEN;
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
   if (!token || !accountId) { console.error('CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID must be set; run through scripts/with-env.mjs'); process.exit(1); }
-  await upload(items, { bucket, accountId, token });
+  await upload(items, { bucket, accountId, token, fetchImpl });
   // Objects are immutable per key. Re-uploading under the same key needs a cache purge to show.
   for (const item of items) posts.find((p) => p.id === item.id).image = `${base}/${item.key}`;
-  writeFileSync(indexFile, `${JSON.stringify(posts, null, 2)}\n`);
+  saveIndex(indexFile, posts, cwd);
   console.log(`uploaded ${items.length} images; index updated. Run pnpm run check, then commit content/posts/index.json`);
 }
 

@@ -75,6 +75,11 @@ test('never overwrites: a changed file keeps its content and gets a .new beside 
     assert.ok(existsSync(path.join(root, 'CLAUDE.md.new')));
     assert.match(r.stdout, /kept 1 existing files/);
     assert.match(r.stdout, /unchanged: \d+ files/);
+    writeFileSync(path.join(root, 'CLAUDE.md.new'), 'my half-done merge\n');
+    const again = run('site-init', [root, '--name', 'Test Site', '--origin', 'https://site.test', '--author', 'Pat Example'], root);
+    assert.equal(again.status, 0, again.stderr);
+    assert.equal(readFileSync(path.join(root, 'CLAUDE.md.new'), 'utf8'), 'my half-done merge\n', 'a .new file is never overwritten');
+    assert.match(again.stdout, /already has a \.new, both kept:\n {2}CLAUDE\.md/);
   } finally { cleanup(); }
 });
 

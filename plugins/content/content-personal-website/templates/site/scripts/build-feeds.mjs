@@ -9,12 +9,12 @@
 //   blog/topic/<slug>/feed.xml        newest posts per tag
 //   tutorials/feed.xml                newest public lessons
 //   sitemap.xml, robots.txt
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   absoluteUrl, escapeXml, isMain, isPreview, loadConfig, markdownToHtml, paths, projectHasPage, projectRoot,
   readPostBody, readPosts, topicTags, tutorialFullTitle, visibleProjects, visibleTutorials,
 } from './lib/site.mjs';
+import { removeTree, writeFileSafe } from './lib/write.mjs';
 
 const cdata = (s) => `<![CDATA[${String(s).replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
 const noon = (isoDate) => new Date(`${isoDate}T12:00:00Z`);
@@ -58,9 +58,7 @@ export function postItem(config, post, body) {
 }
 
 function write(root, rel, text) {
-  const file = path.join(paths(root).public, rel);
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, text);
+  writeFileSafe(path.join(paths(root).public, rel), text, root);
 }
 
 export function buildFeeds(root = projectRoot(), { now = new Date(), env = process.env } = {}) {
@@ -73,7 +71,7 @@ export function buildFeeds(root = projectRoot(), { now = new Date(), env = proce
   const emit = (rel, text) => { write(root, rel, text); written.push(rel); };
 
   // Topic folders are regenerated whole, so a retired tag cannot leave a stale feed behind.
-  rmSync(path.join(paths(root).public, 'blog', 'topic'), { recursive: true, force: true });
+  removeTree(path.join(paths(root).public, 'blog', 'topic'), root);
 
   if (on('blog')) {
     const items = posts.slice(0, limit).map((p) => postItem(config, p, bodies.get(p.id)));

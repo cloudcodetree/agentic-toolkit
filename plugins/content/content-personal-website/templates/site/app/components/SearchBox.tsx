@@ -48,7 +48,7 @@ export default function SearchBox() {
         value={query}
         onFocus={load}
         onChange={(e) => setQuery(e.target.value)}
-        className="w-full rounded-card border border-line bg-surface px-4 py-2"
+        className="w-full rounded-card border border-line bg-surface px-4 py-2 placeholder:text-muted"
       />
       {failed && <p className="mt-2 text-sm text-muted">Search is unavailable right now.</p>}
       {query.trim() && !failed && (

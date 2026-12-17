@@ -39,6 +39,8 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import urllib.parse
 import stat
 import subprocess
 import sys
@@ -314,11 +316,14 @@ def load_settings(project_dir):
             warn("hooks.capture.fetch must be a list of strings naming a command; downloads are off")
             fetch = None
     paths = data.get("paths") if isinstance(data.get("paths"), dict) else {}
+    listed = cap.get("settings")
+    known = {s for s in listed if isinstance(s, str) and s} if isinstance(listed, list) else set()
     return {
         "match": match.strip(),
         "dir": safe_rel(cap.get("dir"), DEFAULT_DIR),
         "fetch": fetch,
         "ledger": safe_rel(paths.get("ledger"), DEFAULT_LEDGER),
+        "known": known,
         "settings": data,
     }
 
@@ -347,9 +352,64 @@ def find_urls(text):
     return out
 
 
-def setting_of(command, match):
-    m = re.search(re.escape(match) + r"\s+(\S+)", command)
-    return m.group(1).strip("'\"") if m else "unknown"
+# The ledger is usually committed, so it never holds the submit command or anything taken from it
+# freely. Each line keeps an allowlist only: the program name from the match, the setting when it is one the
+# project lists in hooks.capture.settings, the result URL as a hash and its extension (see plain_url),
+# and the local path. Every other argument is dropped, so no quoting, nesting or spelling of a
+# secret can reach the file.
+PROGRAM_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+
+
+def shell_words(command):
+    """The command's shell words, a line continuation joined with nothing as the shell does. Falls
+    back to a plain split when the quoting does not parse."""
+    joined = re.sub(r"\\\r?\n", "", command)
+    try:
+        return shlex.split(joined, posix=True)
+    except ValueError:
+        return joined.split()
+
+
+def program_of(match):
+    """The program, from the configured match, never from the command: a word of the command can be
+    built from a secret. capture() has checked that the match is in the command."""
+    words = match.split()
+    name = os.path.basename(words[0]) if words else ""
+    return name if PROGRAM_RE.match(name) else "unknown"
+
+
+def setting_of(command, match, known):
+    """The word right after `match`, when it is one of the `known` setting names, else "unknown".
+    The program word may be given as a path: `/usr/local/bin/tool` matches `tool`."""
+    words = shell_words(command)
+    want = match.split()
+    if not want:
+        return "unknown"
+    for i in range(len(words) - len(want)):
+        head = words[i:i + len(want)]
+        if head[0] != want[0] and os.path.basename(head[0]) != want[0]:
+            continue
+        if head[1:] == want[1:] and words[i + len(want)] in known:
+            return words[i + len(want)]
+    return "unknown"
+
+
+MEDIA_END = re.compile(r"\.(" + MEDIA + r")$", re.IGNORECASE)
+
+
+def plain_url(url):
+    """The result URL as the ledger keeps it: `sha256:` and the first 16 hex characters of the
+    sha256 of the whole URL, then the extension when the last path segment ends in a media one.
+    Any part of a URL can carry a token, so no scheme, host, path or name is kept. A URL that
+    does not parse keeps the bare hash."""
+    digest = "sha256:" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        return digest
+    last = path.rsplit("/", 1)[-1].split(";", 1)[0]
+    m = MEDIA_END.search(last)
+    return digest + "." + m.group(1).lower() if m else digest
 
 
 def is_link(path):
@@ -448,7 +508,8 @@ def capture(event, started):
     if not urls:
         return 0
 
-    setting = setting_of(command, cfg["match"])
+    setting = setting_of(command, cfg["match"], cfg["known"])
+    program = program_of(cfg["match"])
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     saved, pending, late, failed = [], [], [], []
@@ -486,8 +547,8 @@ def capture(event, started):
             pending.append(url)
         if ledger_ok:
             ledger_ok = append_ledger(project_dir, cfg["ledger"], {
-                "time": now, "setting": setting, "url": url, "local_path": local,
-                "command": command.strip(), "source": "capture-hook"})
+                "time": now, "program": program, "setting": setting, "url": plain_url(url),
+                "local_path": local, "source": "capture-hook"})
 
     parts = [f"content-ai-video: {len(urls)} result(s) from {setting}."]
     parts.extend(notes)
