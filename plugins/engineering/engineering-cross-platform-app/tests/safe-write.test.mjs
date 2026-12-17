@@ -10,7 +10,7 @@ import { writeExtraction } from '../bin/lib/i18n.mjs';
 import { refuseRedirect } from '../bin/lib/package.mjs';
 import { createFile, linkOnPath, safeWrite } from '../bin/lib/safe-write.mjs';
 import { copyTemplate, TEMPLATE } from '../skills/set-up-cross-platform-app/scripts/copy-template.mjs';
-import { project, runBin, scratch } from './helpers.mjs';
+import { environments, project, runBin, scratch } from './helpers.mjs';
 
 const COPY = join(TEMPLATE, '..', '..', 'skills/set-up-cross-platform-app/scripts/copy-template.mjs');
 const SETTINGS = '.claude/engineering-cross-platform-app.json';
@@ -106,8 +106,23 @@ test('writeStamp refuses a dangling symlink at the stamp', () => {
   const { root, victim } = scene();
   mkdirSync(join(root, 'native'));
   symlinkSync(victim, join(root, 'native', STAMP));
-  assert.throws(() => writeStamp(join(root, 'native'), 'prod', 'abc'), /symlink/);
+  assert.throws(() => writeStamp(join(root, 'native'), 'prod', 'abc', root), /symlink/);
   assert.equal(existsSync(victim), false);
+});
+
+test('xplat-env stamp refuses a generated folder that is a link', () => {
+  const { root, outside } = scene();
+  project({ [SETTINGS]: {}, 'config/environments.json': environments(), 'app.json': '{"a":1}' }, root);
+  symlinkSync(outside, join(root, 'native'));
+  const r = runBin('xplat-env', ['stamp', 'native', '--env', 'prod', '--inputs', 'app.json'], { cwd: root });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /symlink/);
+  assert.throws(() => writeStamp(join(root, 'native'), 'prod', 'abc', root), /symlink/);
+  assert.deepEqual(readdirSync(outside), []);
+  const real = join(scene().outside, 'native');
+  mkdirSync(real);
+  assert.doesNotThrow(() => writeStamp(real, 'prod', 'abc', root), 'a real folder outside the project is still allowed');
+  assert.equal(readFileSync(join(real, STAMP), 'utf8'), 'prod\nabc\n');
 });
 
 test('writeExtraction refuses a dangling symlink at an English file', () => {

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { findRoot, loadSettings, parseArgs, run } from './config.mjs';
-import { safeWrite } from './safe-write.mjs';
+import { safeWrite, trustedPlace } from './safe-write.mjs';
 import { openZip } from './zip.mjs';
 
 export const STAMP = '.xplat-env';
@@ -128,8 +128,11 @@ export function staleReason(dir, env, digest) {
   return '';
 }
 
-export function writeStamp(dir, env, digest) {
-  safeWrite(join(dir, STAMP), `${env}\n${digest}\n`);
+/** Writes the stamp in `dir`. Inside `project`, no folder from the project down may be a link;
+ *  outside it, `dir` must be a real folder with no link on the way (see trustedPlace). */
+export function writeStamp(dir, env, digest, project) {
+  const place = trustedPlace(project, dir);
+  safeWrite(join(place.dir, STAMP), `${env}\n${digest}\n`, { root: place.root });
 }
 
 export function inputsFor(root, settings, dir, given) {
@@ -191,7 +194,7 @@ export async function main(argv) {
       pickEnvironment(table, { named: options.env });
       const { digest } = configDigest(root, inputsFor(root, settings, dir, options.inputs));
       if (command === 'stamp') {
-        writeStamp(dir, options.env, digest);
+        writeStamp(dir, options.env, digest, root);
         console.log(`[env] stamped ${relative(root, dir)} for ${options.env} (${digest})`);
         return 0;
       }

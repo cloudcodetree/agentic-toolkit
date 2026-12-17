@@ -76,7 +76,7 @@ test('a generated project is stale until stamped, and again when an input or the
   const { digest, files } = configDigest(root, ['app.json', 'assets/*.png']);
   assert.deepEqual(files, ['app.json', 'assets/icon.png']);
   assert.equal(staleReason(join(root, 'native/android'), 'prod', digest), 'it carries no stamp');
-  writeStamp(join(root, 'native/android'), 'prod', digest);
+  writeStamp(join(root, 'native/android'), 'prod', digest, root);
   assert.equal(staleReason(join(root, 'native/android'), 'prod', digest), '');
   assert.match(staleReason(join(root, 'native/android'), 'beta', digest), /generated for prod, not beta/);
   writeFileSync(join(root, 'assets/icon.png'), 'two');
