@@ -20,6 +20,7 @@ import fnmatch
 import glob
 import os
 import re
+import stat
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
@@ -41,6 +42,15 @@ def inside(path, folder):
     """True when path is the folder or lies in it. Case is ignored, as on a case-blind file system."""
     path, folder = path.lower(), folder.lower().rstrip(os.sep)
     return path == folder or path.startswith(folder + os.sep)
+
+
+def same_file(written, guarded):
+    """True when an existing file is a guarded file under another name, such as a hard link to it."""
+    try:
+        one, two = os.stat(written), os.stat(guarded)
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(two.st_mode) and (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino)
 
 
 class Guard(object):
@@ -116,7 +126,7 @@ class Guard(object):
         real = os.path.realpath(written)
         shown = guardlib.relative(written, self.root)
         for path, label in self.guarded():
-            if inside(written, path) or inside(real, os.path.realpath(path)):
+            if inside(written, path) or inside(real, os.path.realpath(path)) or same_file(real, path):
                 self.deny_own(what, shown, label)
             if self.holds(written, real, path, how, names):
                 self.deny_holder(what, shown, label)

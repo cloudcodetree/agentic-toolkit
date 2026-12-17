@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { symlinkSync } from 'node:fs';
+import { existsSync, linkSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { HOME, PLUGIN, bash, cases, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write } from './harness.mjs';
@@ -256,6 +256,19 @@ for (const where of [trusting, switchedOff]) {
     ['allow', 'cd sub && guardrails-trust'],
     ['allow', `cat ${record}`],
     ['allow', '"$EDITOR" --version'],
+  ]);
+}
+// A hard link is a second name for the same file: a write through it changes the record.
+if (!existsSync(record)) put(HOME, '.claude/quality-guardrails.trust.json', '{}\n');
+const alias = join(tempDir(), 'notes.json');
+linkSync(record, alias);
+const copy = put(tempDir(), 'copy.json', '{}\n');
+for (const where of [trusting, switchedOff]) {
+  cases('path-guard', { dir: where }, [
+    ['block', 'Write through a hard link to the trust record', write(alias)],
+    ['block', `echo '{}' > ${alias}`],
+    ['block', `cp ${copy} ${alias}`],
+    ['allow', 'Write to a separate copy of the trust record', write(copy)],
   ]);
 }
 cases('path-guard', { dir: switchedOff }, [
