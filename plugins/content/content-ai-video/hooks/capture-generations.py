@@ -379,11 +379,17 @@ def program_of(match):
 
 
 def setting_of(command, match, known):
-    """The word right after `match`, when it is one of the `known` setting names, else "unknown"."""
+    """The word right after `match`, when it is one of the `known` setting names, else "unknown".
+    The program word may be given as a path: `/usr/local/bin/tool` matches `tool`."""
     words = shell_words(command)
     want = match.split()
+    if not want:
+        return "unknown"
     for i in range(len(words) - len(want)):
-        if words[i:i + len(want)] == want and words[i + len(want)] in known:
+        head = words[i:i + len(want)]
+        if head[0] != want[0] and os.path.basename(head[0]) != want[0]:
+            continue
+        if head[1:] == want[1:] and words[i + len(want)] in known:
             return words[i + len(want)]
     return "unknown"
 

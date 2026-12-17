@@ -356,6 +356,8 @@ test('the setting is logged only when the project lists it', () => {
   assert.equal(logged(`${MATCH} m1`).line.setting, 'm1')
   assert.equal(logged(`${MATCH} m1`, { settings: [] }).line.setting, 'unknown')
   assert.equal(logged(`${MATCH} m2`).line.setting, 'unknown')
+  assert.equal(logged(`/usr/local/bin/${MATCH} m1`).line.setting, 'm1', 'a full path to the program still matches')
+  assert.equal(logged(`/usr/local/bin/other-tool create m1 ${MATCH}`).line.setting, 'unknown')
   const { line, context: said } = logged(`${MATCH} ${KEY} m1`)
   assert.equal(line.setting, 'unknown')
   assert.ok(!said.includes(KEY), 'the reminder to Claude does not name it either')
