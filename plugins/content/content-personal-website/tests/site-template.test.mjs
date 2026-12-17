@@ -11,11 +11,15 @@ import { PLUGIN, makeSite, tempDir } from './helpers.mjs';
 
 const SITE = path.join(PLUGIN, 'templates', 'site');
 
-/** `node --test` on the copy's test files, by glob: Node 22 takes no folder there. */
-function runTemplateTests(root) {
+/** `node --test` on the copy's test files, by glob: Node 22 takes no folder there. `extra` adds to
+ * the inherited environment, as a developer's shell or CI would. */
+function runTemplateTests(root, extra = {}) {
   // Without this the child sees it runs under a test runner and reports in a machine format.
-  const env = { ...process.env };
+  const env = { ...process.env, ...extra };
   delete env.NODE_TEST_CONTEXT;
+  // The summary is parsed below: no colour codes, whatever the caller's shell asks for.
+  delete env.FORCE_COLOR;
+  env.NO_COLOR = '1';
   return spawnSync(process.execPath, ['--test', '--test-reporter=spec', 'tests/*.test.mjs'], { cwd: root, encoding: 'utf8', env });
 }
 
@@ -24,7 +28,8 @@ const count = (out, what) => Number((out.match(new RegExp(`^ℹ ${what} (\\d+)$`
 test('the template tests pass in a copy filled by site-init', () => {
   const { root, cleanup } = makeSite();
   try {
-    const r = runTemplateTests(root);
+    // FORCE_COLOR=1, as some CI sets it, makes the child colour its summary.
+    const r = runTemplateTests(root, { FORCE_COLOR: '1' });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const files = ['content', 'build'].map((f) => readFileSync(path.join(SITE, 'tests', `${f}.test.mjs`), 'utf8'));
     const declared = files.reduce((n, text) => n + (text.match(/^test\(/gm) || []).length, 0);
