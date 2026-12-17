@@ -24,7 +24,10 @@ export function tempDir() {
   return dir;
 }
 
-// The environment a hook runs in: no user git config, no unlock variable, no inherited project.
+// A home folder for the hooks, so a test never reads or writes the user's own trust record.
+export const HOME = tempDir();
+
+// The environment a hook runs in: no user git config, no unlock variable, no inherited project, a throwaway home.
 export function cleanEnv(extra = {}) {
   const env = { ...process.env };
   for (const name of ['GUARDRAILS_UNLOCK', 'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'GIT_DIR', 'GIT_WORK_TREE']) {
@@ -32,6 +35,7 @@ export function cleanEnv(extra = {}) {
   }
   return {
     ...env,
+    HOME,
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Tester',
@@ -70,6 +74,54 @@ export function project({ settings, repo = false, branch = 'main', commit = true
     put(dir, '.claude/quality-guardrails.json', typeof settings === 'string' ? settings : JSON.stringify(settings));
   }
   return dir;
+}
+
+// Run guardrails-trust in a project, as the user would. Returns { status, stdout, stderr }.
+export function trustCli(dir, args = [], env = {}) {
+  return spawnSync(process.execPath, [join(PLUGIN, 'bin', 'guardrails-trust'), ...args], {
+    cwd: dir, env: cleanEnv(env), encoding: 'utf8',
+  });
+}
+
+// Run a command in a pseudo-terminal and type `answer` when it asks "Type yes". Prints what the terminal showed.
+const PTY = `
+import os, pty, select, sys
+answer, argv = sys.argv[1], sys.argv[2:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+out, sent = b"", False
+while True:
+    ready, _, _ = select.select([fd], [], [], 30)
+    if not ready:
+        break
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+    if not sent and b"Type yes" in out:
+        os.write(fd, (answer + "\\n").encode())
+        sent = True
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(out.decode("utf-8", "replace"))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)
+`;
+
+// Run guardrails-trust --yes at a terminal, as the user would, and answer its question. Returns { status, output }.
+export function trustTty(dir, answer = 'yes', env = {}) {
+  const cli = [process.execPath, join(PLUGIN, 'bin', 'guardrails-trust'), '--yes'];
+  const done = spawnSync('python3', ['-I', '-c', PTY, answer, ...cli], { cwd: dir, env: cleanEnv(env), encoding: 'utf8' });
+  return { status: done.status, output: done.stdout + done.stderr };
+}
+
+// Trust the project's current commands, as the user would after reading them.
+export function trust(dir) {
+  const done = trustTty(dir);
+  if (done.status !== 0) throw new Error(`guardrails-trust --yes failed: ${done.output}`);
+  return done.output;
 }
 
 // Run one hook on one event. Returns { decision: 'allow' | 'block', reason, status, stdout, stderr }.

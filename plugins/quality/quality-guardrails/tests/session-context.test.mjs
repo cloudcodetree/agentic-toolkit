@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { git, hook, project, put, tempDir } from './harness.mjs';
+import { git, hook, project, put, tempDir, trust } from './harness.mjs';
 
 const start = { hook_event_name: 'SessionStart', source: 'startup' };
 const context = (dir, options = {}) => hook('session-context', start, { dir, ...options });
@@ -57,13 +57,15 @@ test('session-context shows what the project turned on', () => {
   assert.doesNotMatch(out, /files over/);
   assert.match(out, /path-guard: on\. Refuses writes to: .*the main checkout\.$/m);
   assert.match(out, /token-guard: on\. subagents must name a model: on; workflows: refused; slice-only files: 1; flag caps: 0\.$/m);
-  assert.match(out, /quality-gate: on, runs the tests before the session stops$/m);
+  assert.match(out, /quality-gate: on, but its test command `make test` is not trusted here, so it does not run\. The user reviews it with guardrails-trust\.$/m);
   assert.match(out, /audit-log: on$/m);
   assert.match(out, /memory-nudge: off$/m);
   assert.match(out, /this is the main checkout, which is read-only for sessions\..*Worktrees now: 0\./);
 
   put(dir, '.claude/workflow-ok', '');
   assert.match(context(dir).stdout, /workflows: allowed, the flag file exists/);
+  trust(dir);
+  assert.match(context(dir).stdout, /quality-gate: on, runs the tests before the session stops$/m);
   assert.match(context(dir, { env: { GUARDRAILS_UNLOCK: '1' } }).stdout, /the guardrails settings \(unlocked for this session\)/);
 });
 

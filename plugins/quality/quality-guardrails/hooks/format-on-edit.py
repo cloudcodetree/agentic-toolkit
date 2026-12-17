@@ -10,6 +10,11 @@ The command for a file comes from `format_on_edit.commands`, a list of
 With no entry for a file, it looks for a formatter the project already has:
 Biome or Prettier in node_modules/.bin, then ruff or black, gofmt, rustfmt on the PATH.
 Commands run without a shell, with the file path as one argument.
+
+A configured command or a formatter in node_modules/.bin is chosen by the
+repository, so it runs only while the user's trust record holds it (see
+lib/trust.py and guardrails-trust). Untrusted, it prints one line and the edit
+stands. A formatter found on the PATH is the user's own and needs no trust.
 """
 import os
 import shlex
@@ -19,6 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
+import trust  # noqa: E402
 
 HOOK = "format-on-edit"
 WEB = ("*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts", "*.json", "*.css", "*.scss",
@@ -80,9 +86,14 @@ def body():
         return  # only files inside the project
     rel = guardlib.relative(full, real_root)
     argv = configured(rel, rules["commands"])
+    chosen = argv is not None
     if argv is None:
         argv = detected(rel, real_root)
+        chosen = bool(argv) and argv[0].startswith(os.path.join(real_root, "node_modules") + os.sep)
     if not argv:
+        return
+    if chosen and not trust.trusted(real_root, trust.format_subject(real_root, rules)):
+        guardlib.warn(HOOK, trust.untrusted_note("The formatter %s" % argv[0]) + " The file was left as written.")
         return
     if not any("{file}" in part for part in argv):
         argv = argv + ["{file}"]
