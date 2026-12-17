@@ -28,7 +28,7 @@ claude plugin install quality-guardrails@agentic-toolkit
 
 ## Setup
 
-1. Have `bash`, `python3` (3.9 or later) and `git` on the `PATH`. The hooks use the standard library only and never touch the network.
+1. Have `bash`, `python3` (3.9 or later) and `git` on the `PATH`. The hooks use the standard library only and never touch the network. To turn on `quality_gate` or `format_on_edit`, also have `node` (22 or later): `guardrails-trust`, which trusts their commands, is a Node script.
 2. Nothing else is needed. With no settings file the defaults in the table below apply.
 3. To change a setting, create `.claude/quality-guardrails.json` in the project with only the keys you want to change:
 
