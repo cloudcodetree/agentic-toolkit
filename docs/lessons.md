@@ -23,8 +23,8 @@ Entry shape:
 
 ## 2026-12-16: A pull request that changes how the terms list is read needs the secret changed first
 
-- **What happened:** Pull request #7 made an unprefixed line with regex syntax stop the private-terms check. CI runs the pull request's own check code against the `HARVEST_PRIVATE_TERMS` secret, so the pull request failed until the secret was rewritten in the new format. The plan had been to merge first and update the secret after.
-- **Lesson:** CI's checks job runs the branch's code on the real secret. When a change alters the format a secret is read in, update the secret in a form both the old and the new code accept, before the pull request's CI runs.
+- **What happened:** Pull request #7 made an unprefixed line with regex syntax stop the private-terms check. CI's checks job then ran the pull request's own `pre_push.commands` with the `HARVEST_PRIVATE_TERMS` secret, so the pull request failed until the secret was rewritten in the new format. The plan had been to merge first and update the secret after. Pull request #9 has since taken the secret away from the checks job. Only the scans job gets it now, and that job runs the base branch's scripts.
+- **Lesson:** A change to the format a secret is read in meets two readers: the base branch's code while the pull request is open, and the new code once it merges. Rewrite the secret in a form both accept before merging, and check it with the new code locally first.
 - **Changed:** The [decision on the terms list](decisions.md#2026-12-16-the-private-terms-list-is-plain-text-by-default-and-reaches-ci-only-as-an-actions-secret), and the format line in [CLAUDE.md's invariants](../CLAUDE.md#invariants--never-do).
 
 ## 2026-12-14: A follow-up commit cannot clear the content scan
