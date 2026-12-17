@@ -280,6 +280,21 @@ for (const where of [trusting, switchedOff]) {
     ['block', `cp -al ${join(HOME, '.claude')} d && echo '{}' > d/quality-guardrails.trust.json`],
     ['block', `rsync -a --link-dest=${join(HOME, '.claude')} src/ dst/`],
     ['block', `rsync -a --link-dest ${join(HOME, '.claude')} src/ dst/`],
+    // A program held in a variable or made by a command may be ln: its paths get the link rule.
+    ['block', `$LN -s ${record} n`],
+    ['block', `\${X} ${record} n`],
+    ['block', `"$cmd" ${record} n`],
+    ['block', `"$(printf ln)" ${record} n`],
+    ['block', `\`echo ln\` ${record} n`],
+    // ln behind a wrapper, or spelled with quotes.
+    ['block', `env ln ${record} n`],
+    ['block', `command ln ${record} n`],
+    ['block', `nice -n 5 ln ${record} n`],
+    ['block', `sudo ln ${record} n`],
+    ['block', `exec ln ${record} n`],
+    ['block', `time ln ${record} n`],
+    ['block', `l''n ${record} n`],
+    ['block', `busybox ln ${record} n`],
   ]);
 }
 
@@ -296,6 +311,8 @@ put(linked, '.env.production', 'PORT=80\n');
 put(linked, 'deploy/prod.tfvars', 'size = 3\n');
 put(linked, 'notes/deep/keep.txt', 'x\n');
 put(linked, 'src/a.txt', 'x\n');
+put(linked, 'a/b/c/keep.txt', 'x\n');
+symlinkSync(join(linked, 'a/b/c'), join(linked, 'notes/away'));
 const prodAlias = join(linked, 'notes/env.txt');
 put(linked, 'notes/keep.txt', 'x\n');
 linkSync(join(linked, '.env.production'), prodAlias);
@@ -335,6 +352,27 @@ cases('path-guard', { dir: linked, env: { CLAUDE_PLUGIN_ROOT: fakePlugin } }, [
   ['allow', 'rsync -a src/ dst/'],
   ['block', 'cp -al notes backup'],
   ['allow', 'cp -al src backup'],
+  // A dynamic program gets the link rule on its paths, and nothing more.
+  ['block', `"$(printf ln)" ${join(fakePlugin, 'hooks/run.sh')} x`],
+  ['block', '$LN -s ../.env.production notes/env'],
+  ['allow', '$LN -s notes/keep.txt k'],
+  ['allow', '"$PY" -m pytest src'],
+  // -t in a bundle, and an abbreviated --target-directory.
+  ['block', 'ln -sft notes/deep ../../.claude/quality-guardrails.json'],
+  ['block', 'ln -s --t=notes/deep ../../.claude/quality-guardrails.json'],
+  // A destination folder the same command makes: the link lands inside it.
+  ['block', "mkdir notes/new && ln -s ../../.claude/quality-guardrails.json notes/new && echo '{}' > notes/new/quality-guardrails.json"],
+  // Brace expansion and [^ globs.
+  ['block', 'ln .env.{production,x} notes/x'],
+  ['block', 'ln .env.[^x]roduction notes/x'],
+  // Paths that arrive at run time.
+  ['block', 'echo .env.production | xargs ln -t src'],
+  ['block', 'printf ln | xargs -I{} {} .env.production n'],
+  ['block', 'find . -name .env.production -exec ln {} n \\;'],
+  // A destination behind a symlinked folder: a relative source is read from the real folder.
+  ['block', 'ln -s ../../../.claude/quality-guardrails.json notes/away/'],
+  // rsync option values are not the destination.
+  ['block', 'rsync -a src/ dst/ --link-dest ../.claude'],
 ]);
 
 // A walk that runs out of time refuses, well inside the hook's own timeout.
@@ -351,14 +389,17 @@ try:
 except SystemExit:
     pass
 `;
-test('path-guard refuses a write to a hard-linked file when its inode walk runs out of time', () => {
-  const event = (file) => JSON.stringify({ session_id: 's', cwd: linked, ...write(file) });
-  const run = (limits) => spawnSync('python3', ['-I', '-B', '-c', WALK_DRIVER, join(PLUGIN, 'hooks/path-guard.py'),
-    JSON.stringify(limits), event(plainB)], { cwd: linked, env: cleanEnv({ CLAUDE_PROJECT_DIR: linked }), encoding: 'utf8' });
-  const late = run({ WALK_SECONDS: 0 });
-  assert.match(late.stdout, /"deny"/);
-  assert.match(late.stdout, /could not check/);
-  assert.doesNotMatch(run({}).stdout, /"deny"/, 'with time to walk, an unguarded hard link is allowed');
+test('path-guard refuses a call it cannot check before its deadline, walks and globs included', () => {
+  const run = (limits, input) => spawnSync('python3', ['-I', '-B', '-c', WALK_DRIVER,
+    join(PLUGIN, 'hooks/path-guard.py'), JSON.stringify(limits),
+    JSON.stringify({ session_id: 's', cwd: linked, ...input })],
+  { cwd: linked, env: cleanEnv({ CLAUDE_PROJECT_DIR: linked }), encoding: 'utf8' });
+  for (const input of [write(plainB), bash('echo x > src/*.txt'), bash('ln -s notes/keep.txt k')]) {
+    const late = run({ HOOK_SECONDS: 0.000001 }, input);
+    assert.match(late.stdout, /"deny"/, JSON.stringify(input));
+    assert.match(late.stdout, /could not check this call within/);
+    assert.doesNotMatch(run({}, input).stdout, /"deny"/, `with time to check, ${JSON.stringify(input)} is allowed`);
+  }
 });
 cases('path-guard', { dir: switchedOff }, [
   ['allow', 'a command too nested to read that names no trust piece, with path_guard off', nested(7, 'ls')],
