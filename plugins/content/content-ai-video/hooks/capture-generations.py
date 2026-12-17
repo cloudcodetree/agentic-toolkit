@@ -400,9 +400,14 @@ MEDIA_END = re.compile(r"\.(" + MEDIA + r")$", re.IGNORECASE)
 def plain_url(url):
     """The result URL as the ledger keeps it: `sha256:` and the first 16 hex characters of the
     sha256 of the whole URL, then the extension when the last path segment ends in a media one.
-    Any part of a URL can carry a token, so no scheme, host, path or name is kept."""
+    Any part of a URL can carry a token, so no scheme, host, path or name is kept. A URL that
+    does not parse keeps the bare hash."""
     digest = "sha256:" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
-    last = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1].split(";", 1)[0]
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        return digest
+    last = path.rsplit("/", 1)[-1].split(";", 1)[0]
     m = MEDIA_END.search(last)
     return digest + "." + m.group(1).lower() if m else digest
 

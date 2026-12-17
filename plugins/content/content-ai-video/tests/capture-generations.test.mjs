@@ -397,6 +397,19 @@ test('the result URL is logged as a hash and the media extension only, however i
   }
 })
 
+test('a URL that cannot be parsed is logged as a bare hash and does not stop the next result', () => {
+  const dir = project({ hooks: { capture: { match: MATCH, settings: ['m1'] } } })
+  try {
+    const res = run(bash(`${MATCH} m1`, 'https://[oops/x.jpg https://cdn.example.test/y.png'), dir)
+    assert.equal(res.status, 0, res.stderr)
+    assert.deepEqual(ledger(dir).map((l) => l.url), [
+      hashed('https://[oops/x.jpg', ''),
+      hashed('https://cdn.example.test/y.png', 'png'),
+    ])
+    assert.match(context(res), /Not downloaded/)
+  } finally { rmSync(dir, { recursive: true }) }
+})
+
 test('the program is the first word of the configured match, never a word of the command', () => {
   assert.equal(logged(`A=1 B=2 /usr/local/bin/${MATCH} m1`).line.program, 'gen-tool')
   const { line, text } = logged(`KEY=$(echo ${KEY} | cat) ${MATCH} m1`)
