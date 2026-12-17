@@ -111,6 +111,7 @@ test('quality-gate does not run a command nobody trusted, and says how to trust 
   assert.equal(runs(counter), 0, 'the untrusted command did not run');
   assert.match(got.stderr, /quality-gate: The test command `echo run .*` is not trusted for this project, so it did not run/);
   assert.match(got.stderr, /guardrails-trust --yes/);
+  assert.ok(got.stderr.includes(join(PLUGIN, 'bin', 'guardrails-trust')), 'the note names where the command is');
 
   trust(dir);
   assert.equal(hook('quality-gate', stop(), { dir }).decision, 'block');
@@ -159,7 +160,8 @@ test('guardrails-trust shows what would run, and writes the record only with --y
   assert.equal(shown.status, 0, shown.stderr);
   assert.match(shown.stdout, /quality_gate: not trusted/);
   assert.match(shown.stdout, /runs through the shell before each stop: "make check"/);
-  assert.match(shown.stdout, /guardrails-trust --yes/);
+  assert.ok(shown.stdout.includes(`cd '${dir}' && '${join(PLUGIN, 'bin', 'guardrails-trust')}' --yes`),
+    'it prints the full command, since the plugin bin folder may not be on the PATH of the user\'s terminal');
   const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
   const before = existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : {};
   assert.equal(before[dir], undefined, 'no record without --yes');

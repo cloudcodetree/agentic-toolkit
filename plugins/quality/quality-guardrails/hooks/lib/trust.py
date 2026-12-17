@@ -161,8 +161,10 @@ def trusted(root, subject):
 
 
 def untrusted_note(what):
+    path = os.path.join(guardlib.plugin_dir(), "bin", TRUST_COMMAND)
     return ("%s is not trusted for this project, so it did not run. The project's settings chose it. To review "
-            "it, run %s in the project. To trust it, the user runs %s --yes." % (what, TRUST_COMMAND, TRUST_COMMAND))
+            "it, run %s in the project. To trust it, the user runs %s --yes in their own terminal. The command is "
+            "%s." % (what, TRUST_COMMAND, TRUST_COMMAND, path))
 
 
 def plan(folder):

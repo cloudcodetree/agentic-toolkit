@@ -99,7 +99,10 @@ export function main(argv, folder = process.cwd()) {
   console.log('Trust binds these commands, the test script and the project formatters, not the code they load.');
   if (!Object.keys(entry).length) return 2;
   if (!yes) {
-    if (open) console.log('Read each command and what it runs. To let the hooks run them in this project: guardrails-trust --yes');
+    if (open) {
+      console.log('Read each command and what it runs. To let the hooks run them in this project, run this in your own terminal:');
+      console.log(`  cd ${quote(plan.project)} && ${quote(BIN)} --yes`);
+    }
     return 0;
   }
   const answer = ask(`Trust these commands for ${plan.project}? Type yes to trust them: `);
