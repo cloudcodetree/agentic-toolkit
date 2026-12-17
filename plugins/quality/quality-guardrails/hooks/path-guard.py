@@ -25,6 +25,7 @@ import re
 import signal
 import stat
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
@@ -41,6 +42,13 @@ HOOK_SECONDS = 8        # longest one call may take to check, globs and walks in
 _KNOWN_VARIABLE = re.compile(r"\$(HOME|PWD|CLAUDE_PROJECT_DIR)(?![A-Za-z0-9_])")
 _UNREADABLE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*|\$.?|`|" + re.escape(shellparse.DYNAMIC))
 _TOKEN_BREAKS = re.compile(r"[\s;|&<>()'\"=`]+")
+
+
+_deadline = None    # time.monotonic() value the check must finish by, set only where there is no SIGALRM
+
+
+def past_deadline():
+    return _deadline is not None and time.monotonic() > _deadline
 
 
 def inside(path, folder):
@@ -63,7 +71,8 @@ def hard_linked(path):
 def files_under(path, keep=None, limit=WALK_LIMIT):
     """Regular files at or under a path, as (path, (device, inode)), with no symlink followed.
 
-    `keep` filters by path before the file is read. None when there are more than `limit` to look at.
+    `keep` filters by path before the file is read. None when there are more than `limit` to look at,
+    or the call's deadline passes first.
     """
     try:
         info = os.lstat(path)
@@ -76,6 +85,8 @@ def files_under(path, keep=None, limit=WALK_LIMIT):
     found, seen = [], 0
     for folder, dirs, files in os.walk(path):
         dirs[:] = [name for name in dirs if name != ".git"]
+        if past_deadline():
+            return None
         for name in files:
             seen += 1
             if seen > limit:
@@ -154,18 +165,29 @@ class Guard(object):
             if how != "into":     # a copy into a folder held in a variable: where it lands is not readable
                 self.check_name(target, what, how != "dest")
             return
-        written = os.path.normpath(os.path.join(folder, os.path.expanduser(target)))
-        if how == "into" and not os.path.isdir(os.path.dirname(written)):
+        raw = os.path.join(folder, os.path.expanduser(target))
+        if how == "into" and not (os.path.isdir(os.path.dirname(raw))
+                                  or os.path.isdir(os.path.dirname(os.path.normpath(raw)))):
             return      # the copy's destination is a file, so nothing lands under it
         if any(char in target for char in "*?["):
-            for match in glob.glob(written)[:GLOB_LIMIT]:
+            for count, match in enumerate(glob.iglob(raw)):
+                if count >= GLOB_LIMIT:
+                    break
+                if past_deadline():
+                    deny_late()
                 self.check_one(match, what, how, names)
             return
-        self.check_one(written, what, how, names)
+        self.check_one(raw, what, how, names)
 
-    def check_one(self, written, what, how="path", names=None):
-        """Refuse when a path, as written or after links are resolved, is a guarded path or holds one."""
-        real = os.path.realpath(written)
+    def check_one(self, raw, what, how="path", names=None):
+        """Refuse when a path, as written or after links are resolved, is a guarded path or holds one.
+        Links are resolved on the path as given, before `..` is folded, and on the folded form too:
+        `..` after a symlinked folder climbs from the real folder."""
+        written = os.path.normpath(raw)
+        for real in sorted(set([os.path.realpath(raw), os.path.realpath(written)])):
+            self.check_resolved(written, real, what, how, names)
+
+    def check_resolved(self, written, real, what, how, names):
         shown = guardlib.relative(written, self.root)
         for path, label in self.guarded():
             if inside(written, path) or inside(real, os.path.realpath(path)):
@@ -243,16 +265,25 @@ class Guard(object):
                     "path-guard blocked this command: it makes links, or may, and '%s' holds a variable, a command, "
                     "a glob or a brace, so the guard cannot tell what the links would point at. Write each path "
                     "out in full." % word)
-        values = link_values(command.argv[1:])
+        values = [os.path.expanduser(value) for value in link_values(command.argv[1:])]
         bases = set([folder])
         for value in values:
-            named = os.path.normpath(os.path.join(folder, os.path.expanduser(value)))
-            bases.update([named, os.path.dirname(named)])
+            raw = os.path.join(folder, value)
+            for named in (os.path.normpath(raw), os.path.realpath(raw)):
+                bases.update([named, os.path.dirname(named)])
+            parts = value.split(os.sep)
+            for end in range(1, len(parts)):     # each parent folder the value passes through
+                prefix = os.sep.join(parts[:end])
+                if prefix:
+                    bases.add(os.path.realpath(os.path.join(folder, prefix)))
         bases.update([os.path.realpath(base) for base in list(bases)])
         paths = set()
         for value in values:
             for base in bases:
-                paths.add(os.path.normpath(os.path.join(base, os.path.expanduser(value))))
+                raw = os.path.join(base, value)
+                paths.update([os.path.normpath(raw), os.path.realpath(raw)])
+            if past_deadline():
+                deny_late()
         for path in sorted(paths):
             self.check_link_path(path, "this command's link to")
 
@@ -355,6 +386,9 @@ class Guard(object):
 _PATTERN = re.compile(r"[*?\[\]{}]")
 # rsync options that hard-link or compare against a folder. Any abbreviation counts.
 _RSYNC_LINKING = ("--link-dest", "--copy-dest", "--compare-dest")
+# Programs that run the tool their first word names.
+_MULTI_CALL = frozenset(["busybox", "toybox", "coreutils"])
+_GNU_NAMED = frozenset(["ln", "link", "cp"])
 
 
 def makes_links(command):
@@ -367,8 +401,15 @@ def makes_links(command):
     if shellparse.is_dynamic(program) or _PATTERN.search(program):
         return True
     name, args = command.name, command.argv[1:]
-    if name in ("busybox", "toybox") and args:
-        name, args = shellparse.base(args[0]), args[1:]
+    if name in _MULTI_CALL and args:
+        word, args = args[0], args[1:]
+        if word.startswith("--coreutils-prog"):
+            word = word.split("=", 1)[1] if "=" in word else (args.pop(0) if args else "")
+        if shellparse.is_dynamic(word) or _PATTERN.search(word):
+            return True
+        name = shellparse.base(word)
+    if name[:1] == "g" and name[1:] in _GNU_NAMED:
+        name = name[1:]     # GNU tools installed beside the system ones: gln, gcp
     if name in ("ln", "link"):
         return True
     options = [word for word in args if word.startswith("-") and len(word) > 1]
@@ -469,21 +510,37 @@ def _names_piece(word):
     return any(os.path.basename(part) in _TRUST_PIECES for part in _WORD_PARTS.split(word.lower()) if part)
 
 
-def _expired(signum, frame):
-    signal.setitimer(signal.ITIMER_REAL, 0)
+def deny_late():
     guardlib.deny(
         "path-guard blocked this call: it could not check this call within %s seconds, the time it allows for "
         "globs and folder walks. Name fewer or smaller paths, or ask the user to make this change." % HOOK_SECONDS)
 
 
+def _expired(signum, frame):
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    deny_late()
+
+
 def body():
-    """Check the call under one deadline that refuses when it passes."""
-    signal.signal(signal.SIGALRM, _expired)
-    signal.setitimer(signal.ITIMER_REAL, HOOK_SECONDS)
+    """Check the call under one deadline that refuses when it passes. Where there is a SIGALRM a timer
+    interrupts the check. Elsewhere, such as on Windows, walks and globs test a clock as they go."""
+    global _deadline
+    timer = hasattr(signal, "SIGALRM") and hasattr(signal, "setitimer")
+    if timer:
+        try:
+            signal.signal(signal.SIGALRM, _expired)
+            signal.setitimer(signal.ITIMER_REAL, HOOK_SECONDS)
+        except (AttributeError, OSError, ValueError) as error:
+            guardlib.deny(
+                "path-guard blocked this call: it could not set its deadline (%s), so a slow check could run past "
+                "the hook's timeout and let the call through. Ask the user to make this change." % error)
+    else:
+        _deadline = time.monotonic() + HOOK_SECONDS
     try:
         check_call()
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        if timer:
+            signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def check_call():
@@ -496,7 +553,7 @@ def check_call():
     if tool in guardlib.WRITE_TOOLS:
         path = data.get("file_path") or data.get("notebook_path")
         if isinstance(path, str):
-            guard.check_one(os.path.normpath(os.path.join(guard.cwd, os.path.expanduser(path))), "this %s of" % tool)
+            guard.check_one(os.path.join(guard.cwd, os.path.expanduser(path)), "this %s of" % tool)
             guard.finish()
         return
     if tool != "Bash" or not isinstance(data.get("command"), str):
@@ -522,7 +579,7 @@ def check_call():
         # Text the reader could not split into commands: refuse it when it names a guarded path at all.
         for token in _TOKEN_BREAKS.split(chunk):
             if token and not shellparse.is_dynamic(token):
-                guard.check_one(os.path.normpath(os.path.join(guard.cwd, os.path.expanduser(token))),
+                guard.check_one(os.path.join(guard.cwd, os.path.expanduser(token)),
                                 "this command, which it could not read and which names")
     guard.finish()
 

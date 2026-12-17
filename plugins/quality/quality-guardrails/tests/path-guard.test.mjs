@@ -295,6 +295,13 @@ for (const where of [trusting, switchedOff]) {
     ['block', `time ln ${record} n`],
     ['block', `l''n ${record} n`],
     ['block', `busybox ln ${record} n`],
+    // GNU names with a g prefix, and the coreutils multi-call program.
+    ['block', `gln ${record} n`],
+    ['block', `glink ${record} n`],
+    ['block', `gcp -l ${record} n`],
+    ['block', `coreutils ln ${record} n`],
+    ['block', `coreutils --coreutils-prog=ln ${record} n`],
+    ['block', `coreutils --coreutils-prog=cp -l ${record} n`],
   ]);
 }
 
@@ -313,6 +320,8 @@ put(linked, 'notes/deep/keep.txt', 'x\n');
 put(linked, 'src/a.txt', 'x\n');
 put(linked, 'a/b/c/keep.txt', 'x\n');
 symlinkSync(join(linked, 'a/b/c'), join(linked, 'notes/away'));
+put(linked, 'a/b/c/d/keep.txt', 'x\n');
+symlinkSync(join(linked, 'a/b/c/d'), join(linked, 'notes/far'));
 const prodAlias = join(linked, 'notes/env.txt');
 put(linked, 'notes/keep.txt', 'x\n');
 linkSync(join(linked, '.env.production'), prodAlias);
@@ -373,11 +382,23 @@ cases('path-guard', { dir: linked, env: { CLAUDE_PLUGIN_ROOT: fakePlugin } }, [
   ['block', 'ln -s ../../../.claude/quality-guardrails.json notes/away/'],
   // rsync option values are not the destination.
   ['block', 'rsync -a src/ dst/ --link-dest ../.claude'],
+  // `..` after a symlinked folder climbs from the real folder, not the written one.
+  ['block', 'ln -s ../../../.claude/quality-guardrails.json notes/far/../z'],
+  ['block', "echo '{}' > notes/away/../../../.claude/quality-guardrails.json"],
+  ['block', 'Write through .. after a symlinked folder',
+    write(`${linked}/notes/away/../../../.claude/quality-guardrails.json`, '{}')],
 ]);
 
 // A walk that runs out of time refuses, well inside the hook's own timeout.
 const WALK_DRIVER = `
-import importlib.util, io, json, sys
+import importlib.util, io, json, signal, sys
+sys.dont_write_bytecode = True
+if sys.argv[4] == "no-alarm":
+    del signal.SIGALRM
+elif sys.argv[4] == "broken-timer":
+    def broken(*args):
+        raise OSError("no timer here")
+    signal.setitimer = broken
 spec = importlib.util.spec_from_file_location("path_guard", sys.argv[1])
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
@@ -389,17 +410,32 @@ try:
 except SystemExit:
     pass
 `;
+const runDriver = (limits, input, mode = 'timer') => spawnSync('python3', ['-I', '-B', '-c', WALK_DRIVER,
+  join(PLUGIN, 'hooks/path-guard.py'), JSON.stringify(limits),
+  JSON.stringify({ session_id: 's', cwd: linked, ...input }), mode],
+{ cwd: linked, env: cleanEnv({ CLAUDE_PROJECT_DIR: linked, PYTHONDONTWRITEBYTECODE: '1' }), encoding: 'utf8' });
 test('path-guard refuses a call it cannot check before its deadline, walks and globs included', () => {
-  const run = (limits, input) => spawnSync('python3', ['-I', '-B', '-c', WALK_DRIVER,
-    join(PLUGIN, 'hooks/path-guard.py'), JSON.stringify(limits),
-    JSON.stringify({ session_id: 's', cwd: linked, ...input })],
-  { cwd: linked, env: cleanEnv({ CLAUDE_PROJECT_DIR: linked }), encoding: 'utf8' });
   for (const input of [write(plainB), bash('echo x > src/*.txt'), bash('ln -s notes/keep.txt k')]) {
-    const late = run({ HOOK_SECONDS: 0.000001 }, input);
+    const late = runDriver({ HOOK_SECONDS: 0.000001 }, input);
     assert.match(late.stdout, /"deny"/, JSON.stringify(input));
     assert.match(late.stdout, /could not check this call within/);
-    assert.doesNotMatch(run({}, input).stdout, /"deny"/, `with time to check, ${JSON.stringify(input)} is allowed`);
+    assert.doesNotMatch(runDriver({}, input).stdout, /"deny"/, `with time to check, ${JSON.stringify(input)} is allowed`);
   }
+});
+test('path-guard keeps its deadline on walks and globs where there is no SIGALRM', () => {
+  for (const input of [write(plainB), bash('echo x > src/*.txt')]) {
+    const late = runDriver({ HOOK_SECONDS: 0.000001 }, input, 'no-alarm');
+    assert.match(late.stdout, /"deny"/, JSON.stringify(input));
+    assert.match(late.stdout, /could not check/);
+    const onTime = runDriver({}, input, 'no-alarm');
+    assert.equal(onTime.status, 0, onTime.stderr);
+    assert.doesNotMatch(onTime.stdout, /"deny"/, `with time to check, ${JSON.stringify(input)} is allowed`);
+  }
+});
+test('path-guard refuses a call when it cannot set its timer', () => {
+  const result = runDriver({}, bash('echo hi'), 'broken-timer');
+  assert.match(result.stdout, /"deny"/);
+  assert.match(result.stdout, /could not set its deadline/);
 });
 cases('path-guard', { dir: switchedOff }, [
   ['allow', 'a command too nested to read that names no trust piece, with path_guard off', nested(7, 'ls')],
