@@ -64,6 +64,19 @@ test('copy-template refuses every file under a symlinked folder', () => {
   assert.deepEqual(readdirSync(outside), []);
 });
 
+test('copy-template refuses a destination that is a link, or sits under one', () => {
+  const { root, outside } = scene();
+  symlinkSync(outside, join(root, 'app'));
+  for (const dest of [join(root, 'app'), join(root, 'app', 'nested')]) {
+    const plan = copyTemplate(dest);
+    assert.ok(plan.length > 0 && plan.every((p) => p.action === 'refuse'), dest);
+    const cli = spawnSync(process.execPath, [COPY, dest], { encoding: 'utf8' });
+    assert.equal(cli.status, 1, dest);
+    assert.match(cli.stdout, /refused/);
+  }
+  assert.deepEqual(readdirSync(outside), []);
+});
+
 test('xplat-package fill --out refuses a dangling symlink', () => {
   const { root, victim } = scene();
   project({ [SETTINGS]: {}, 'in.txt': '@VERSION@' }, root);

@@ -9,7 +9,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createFile, lexists, linkOnPath, safeWrite } from '../../../bin/lib/safe-write.mjs';
+import { createFile, lexists, linkOnPath, realDir, safeWrite, trustedPlace } from '../../../bin/lib/safe-write.mjs';
 
 export const TEMPLATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'templates', 'monorepo');
 
@@ -28,19 +28,29 @@ function files(dir) {
 
 /** The plan and, unless `dryRun`, its result: [{ action, path }]. */
 export function copyTemplate(destination, { dryRun = false, beside = false, template = TEMPLATE } = {}) {
+  const sources = files(template);
+  // The destination and every folder above it: no link but the system's own (see realDir). The
+  // destination itself is then checked again, with each folder below it, at every write.
+  let dest, root;
+  try {
+    const real = realDir(destination);
+    ({ dir: dest, root } = trustedPlace(dirname(real), real));
+  } catch {
+    return sources.map((source) => ({ action: 'refuse', path: targetName(relative(template, source)) }));
+  }
   const plan = [];
-  for (const source of files(template)) {
+  for (const source of sources) {
     const path = targetName(relative(template, source));
-    const target = join(destination, path);
-    if (linkOnPath(target, destination)) plan.push({ action: 'refuse', path });
+    const target = join(dest, path);
+    if (linkOnPath(target, root)) plan.push({ action: 'refuse', path });
     else if (!lexists(target)) {
       plan.push({ action: 'write', path });
-      if (!dryRun) createFile(target, readFileSync(source), { root: destination });
+      if (!dryRun) createFile(target, readFileSync(source), { root });
     } else if (!beside) plan.push({ action: 'exists', path });
-    else if (linkOnPath(`${target}.template`, destination)) plan.push({ action: 'refuse', path: `${path}.template` });
+    else if (linkOnPath(`${target}.template`, root)) plan.push({ action: 'refuse', path: `${path}.template` });
     else {
       plan.push({ action: 'beside', path: `${path}.template` });
-      if (!dryRun) safeWrite(`${target}.template`, readFileSync(source), { root: destination });
+      if (!dryRun) safeWrite(`${target}.template`, readFileSync(source), { root });
     }
   }
   return plan;
