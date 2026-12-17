@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { bash, edit, hook, project, put, tempDir, trust, write } from './harness.mjs';
+import { bash, edit, hook, project, put, tempDir, trust, trustCli, write } from './harness.mjs';
 
 // A stand-in formatter: it upper-cases the file it is given, so a test can see that it ran on that file.
 const FORMATTER = '#!/bin/sh\nfor f; do :; done\ntr a-z A-Z < "$f" > "$f.tmp" && mv "$f.tmp" "$f"\n';
@@ -121,6 +121,22 @@ test('format-on-edit does not run a node_modules formatter nobody trusted, or on
   withTool(dir, 'node_modules/.bin/prettier', `${FORMATTER}# changed\n`);
   run(write(file), dir);
   assert.equal(readFileSync(file, 'utf8'), 'const a = 1\n', 'a replaced formatter needs trusting again');
+});
+
+const root = process.getuid?.() === 0;
+test('a node_modules formatter that cannot be read is never trusted', { skip: root && 'root reads every file' }, () => {
+  const dir = project({ settings: { format_on_edit: { enabled: true, commands: ['*.py=./fmt {file}'] } } });
+  withTool(dir, 'fmt', FORMATTER);
+  trust(dir);
+  const biome = withTool(dir, 'node_modules/.bin/biome', FORMATTER);
+  chmodSync(biome, 0o111);
+  const file = put(dir, 'src/app.ts', 'const a = 1\n');
+  const got = run(write(file), dir);
+  const shown = trustCli(dir);
+  chmodSync(biome, 0o755);
+  assert.match(got.stderr, /node_modules\/\.bin\/biome is not trusted/, 'an execute-only formatter did not slip past the record');
+  assert.doesNotMatch(got.stderr, /exited/);
+  assert.match(shown.stdout, /format_on_edit: refused: a formatter in node_modules\/\.bin cannot be read/);
 });
 
 test('a formatter from the PATH is the user\'s own and runs with no trust record', () => {

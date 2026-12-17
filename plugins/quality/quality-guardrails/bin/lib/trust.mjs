@@ -88,7 +88,7 @@ export function main(argv, folder = process.cwd()) {
   const entry = {};
   for (const item of plan.items) {
     if (item.state === 'refused') {
-      console.log(`${item.key}: refused: a command holds a character outside printable ASCII, which can hide what runs`);
+      console.log(`${item.key}: refused: ${item.reason}`);
     } else {
       console.log(`${item.key}: ${LABELS[item.state]}`);
       entry[item.key] = item.hash;

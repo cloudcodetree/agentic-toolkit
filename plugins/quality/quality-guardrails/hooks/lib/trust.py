@@ -85,7 +85,11 @@ def gate_command(root, rules):
 
 
 def local_formatter(root, name):
-    """node_modules/.bin/<name> in the project, as [name, real path, sha256], or None."""
+    """node_modules/.bin/<name> in the project, as [name, real path, sha256], or None when there is none.
+
+    A file that is there but cannot be read gets None for its sha256, which no record can trust:
+    the hook may still be able to run it.
+    """
     path = os.path.join(root, "node_modules", ".bin", name)
     if not os.path.isfile(path):
         return None
@@ -96,7 +100,7 @@ def local_formatter(root, name):
             for block in iter(lambda: handle.read(1 << 16), b""):
                 digest.update(block)
     except OSError:
-        return None
+        return [name, real, None]
     return [name, real, digest.hexdigest()]
 
 
@@ -110,13 +114,21 @@ def format_subject(root, rules):
     return ["format_on_edit", list(rules["commands"]), found]
 
 
-def usable(subject):
-    """False when a command in the subject holds a character outside printable ASCII."""
+def refusal(subject):
+    """Why this subject can never be trusted, or None when it can."""
     if subject[0] == "quality_gate":
         texts = [subject[1]] + ([subject[2]] if subject[2] is not None else [])
     else:
         texts = subject[1]
-    return all(printable(text) for text in texts)
+        if any(sha is None for _, _, sha in subject[2]):
+            return "a formatter in node_modules/.bin cannot be read, so what it runs cannot be bound"
+    if not all(printable(text) for text in texts):
+        return "a command holds a character outside printable ASCII, which can hide what runs"
+    return None
+
+
+def usable(subject):
+    return refusal(subject) is None
 
 
 def digest(subject):
@@ -171,13 +183,14 @@ def plan(folder):
         subject = format_subject(root, fmt)
         if subject[1] or subject[2]:
             lines = ["command: %s" % json.dumps(entry) for entry in subject[1]]
-            lines += ["project formatter %s: %s sha256 %s" % (name, json.dumps(real), sha)
+            lines += ["project formatter %s: %s %s" % (name, json.dumps(real),
+                                                       "sha256 %s" % sha if sha else "cannot be read")
                       for name, real, sha in subject[2]]
             items.append((subject, lines))
     out = []
     for subject, lines in items:
         status = state(root, subject)
-        out.append({"key": subject[0], "state": status, "lines": lines,
+        out.append({"key": subject[0], "state": status, "lines": lines, "reason": refusal(subject),
                     "hash": digest(subject) if status != "refused" else None})
     return {"project": os.path.realpath(root), "record": record_path(), "settings": found,
             "problems": problems, "items": out}
