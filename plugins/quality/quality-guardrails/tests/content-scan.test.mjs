@@ -1,7 +1,7 @@
 // git-guard's content scan fails open and loud: when it is skipped or cut short it says so on stderr.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync } from 'node:fs';
+import { chmodSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { PLUGIN, bash, cleanEnv, git, hook, project, put, tempDir } from './harness.mjs';
@@ -94,4 +94,12 @@ test('git-guard says when the content scan leaves new files unread', () => {
 
   const all = scan(dir, 'git add a.txt b.txt c.txt && git commit -m new', {});
   assert.equal(all.stderr, '', 'new files under every limit are scanned with no message');
+});
+
+test('git-guard does not count a new file it could not open as read', () => {
+  const dir = project({ repo: true });
+  symlinkSync('missing-target.txt', join(dir, 'link.txt'));
+  const got = scan(dir, 'git add link.txt && git commit -m link', {});
+  assert.equal(got.blocked, false);
+  assert.match(got.stderr, /content scan read 0 of 1 new files\. The other 1 were not checked/);
 });

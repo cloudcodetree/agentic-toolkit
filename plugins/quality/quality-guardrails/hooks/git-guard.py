@@ -518,8 +518,7 @@ class Guard(object):
                 with open(os.path.join(repo.top(), name), "rb") as handle:
                     data = handle.read(FILE_LIMIT + 1)
             except OSError:
-                read += 1
-                continue
+                continue        # not read, so the count below reports it
             budget -= min(len(data), FILE_LIMIT)
             if budget < 0:
                 break
