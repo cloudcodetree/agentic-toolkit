@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { main as issuesMain } from '../bin/lib/issues.mjs';
 import { judge } from '../bin/lib/judge.mjs';
 import { dropMedia } from '../bin/lib/report.mjs';
 import { resultDirs } from '../bin/lib/run-dir.mjs';
@@ -202,14 +203,35 @@ test('e2e-run refuses an output folder that links outside, before it empties it'
   assert.equal(readFileSync(join(outside, 'run/keep.txt'), 'utf8'), 'mine');
 });
 
-test('resultDirs skips scenario and size entries that are links', () => {
+test('resultDirs never follows a linked scenario or size folder, and names each one', () => {
   const { project, outside } = scene();
   writeTree(outside, { 'phone/result.json': {}, 'b/result.json': {} });
   writeTree(project, { 'run/c/phone/result.json': {} });
   mkdirSync(join(project, 'run/d'));
   symlinkSync(outside, join(project, 'run/a'));
   symlinkSync(join(outside, 'b'), join(project, 'run/d/phone'));
-  assert.deepEqual(resultDirs(join(project, 'run')).map(d => d.id), ['c']);
+  const links = [];
+  assert.deepEqual(resultDirs(join(project, 'run'), links).map(d => d.id), ['c']);
+  assert.deepEqual(links, [join(project, 'run/a'), join(project, 'run/d/phone')]);
+});
+
+test('a linked result folder fails the readers instead of being left out of the run', () => {
+  const { project, outside } = scene();
+  const passed = { scenario: 'home', size: 'phone', crashed: false, checks: [], steps: [{ verb: 'open', label: '/', ok: true }] };
+  const failed = { ...passed, scenario: 'cart', steps: [{ verb: 'tap', label: 'Go', ok: false, error: 'no visible match' }] };
+  writeTree(project, { 'package.json': '{}', 'e2e/out/run/home/phone/result.json': passed });
+  writeTree(outside, { 'phone/result.json': failed });
+  symlinkSync(outside, join(project, 'e2e/out/run/cart'));
+  for (const name of ['e2e-steps', 'e2e-report']) {
+    const r = runBin(name, [], { cwd: project });
+    assert.notEqual(r.status, 0, name);
+    assert.match(r.stderr, /cart.*symlink/, name);
+  }
+  const calls = [];
+  assert.throws(() => issuesMain(['--file', join(project, 'e2e/out/run')], {}, (args) => { calls.push(args); return '[]'; }), /cart.*symlink/);
+  assert.deepEqual(calls, [], 'no issue is filed from a partial run');
+  assert.deepEqual(readdirSync(outside), ['phone']);
+  assert.deepEqual(readdirSync(join(outside, 'phone')), ['result.json']);
 });
 
 test('e2e-judge never writes into a scenario folder that links outside', () => {
@@ -220,7 +242,9 @@ test('e2e-judge never writes into a scenario folder that links outside', () => {
   symlinkSync(outside, join(project, 'e2e/out/run/a'));
   const fake = join(project, 'claude-fake.mjs');
   writeFileSync(fake, '#!/usr/bin/env node\nprocess.stdout.write("");\n', { mode: 0o755 });
-  runBin('e2e-judge', [], { cwd: project, env: { E2E_CLAUDE: fake } });
+  const r = runBin('e2e-judge', [], { cwd: project, env: { E2E_CLAUDE: fake } });
+  assert.equal(r.status, 1, 'a skipped folder is not a clean judge run');
+  assert.match(r.stderr, /run\/a is a symlink.*not judged/);
   assert.deepEqual(readdirSync(join(outside, 'phone')), ['result.json']);
   assert.ok(existsSync(join(project, 'e2e/out/run/b/phone/judge-input.md')), 'the real folder is judged');
 });

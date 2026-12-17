@@ -112,7 +112,11 @@ export async function main(argv, env = process.env) {
   const named = argv.find((arg, i) => !arg.startsWith('--') && argv[i - 1] !== '--only') ?? config.outDir;
   const { dir: runDir, root } = trustedPlace(config.root, named);
   refuseLinks(runDir, root);
-  const dirs = resultDirs(runDir).filter(d => !only || only.has(d.id));
+  const links = [];
+  const dirs = resultDirs(runDir, links).filter(d => !only || only.has(d.id));
+  // A linked folder is never written into, and never passed over in silence.
+  for (const link of links) console.error(`e2e-judge: ${link} is a symlink, not judged. Remove the link and run again.`);
+  if (links.length) process.exitCode = 1;
   if (!dirs.length) {
     console.log(`e2e-judge: no result.json under ${named}. Run e2e-run first.`);
     process.exitCode = 1;
