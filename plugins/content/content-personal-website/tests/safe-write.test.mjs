@@ -2,7 +2,7 @@
 // plants a link that points outside the project and checks the outside file is never touched.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { findResizer } from '../bin/lib/images.mjs';
@@ -94,6 +94,24 @@ test('site-tutorial refuses a dangling symlink at the new page', () => {
     assert.notEqual(r.status, 0);
     assert.equal(existsSync(victim), false);
     assert.equal(readFileSync(path.join(root, 'content/tutorials/manifest.json'), 'utf8'), manifest, 'nothing changed');
+  } finally { cleanup(); }
+});
+
+test('site-tutorial removes the new page when the manifest cannot be written, so a retry works', { skip: process.getuid?.() === 0 && 'root ignores file modes' }, () => {
+  const { root, cleanup } = makeSite();
+  const manifestFile = path.join(root, 'content/tutorials/manifest.json');
+  const page = path.join(root, 'content/tutorials/third-lesson.mdx');
+  const args = ['third-lesson', '--series', 'Getting Started', '--title', 'Third lesson'];
+  try {
+    chmodSync(manifestFile, 0o444);
+    const r = run('site-tutorial', args, root);
+    assert.notEqual(r.status, 0);
+    assert.equal(existsSync(page), false, 'no page without its manifest entry');
+    chmodSync(manifestFile, 0o644);
+    const again = run('site-tutorial', args, root);
+    assert.equal(again.status, 0, again.stderr);
+    assert.ok(existsSync(page));
+    assert.match(readFileSync(manifestFile, 'utf8'), /third-lesson/);
   } finally { cleanup(); }
 });
 

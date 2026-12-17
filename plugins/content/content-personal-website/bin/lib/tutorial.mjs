@@ -1,7 +1,7 @@
 // site-tutorial: scaffold a lesson the same way every time. Adds a draft entry to the
 // manifest as the next part of its series and writes an MDX stub with TODO markers.
 // The writing, testing and release stay with the author.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { SLUG, findRoot, loadSettings, parseArgs, today, validDate } from './common.mjs';
 import { createFile, lexists, refuseLinks, safeWrite } from './safe-write.mjs';
@@ -107,7 +107,13 @@ export function cli(argv) {
     for (const file of [page, manifestFile]) refuseLinks(file, root);
   } catch (e) { return fail(e.message); }
   createFile(page, body, { root });
-  safeWrite(manifestFile, `${JSON.stringify(result.manifest, null, 2)}\n`, { root });
+  try {
+    safeWrite(manifestFile, `${JSON.stringify(result.manifest, null, 2)}\n`, { root });
+  } catch (e) {
+    // The page was created just now, exclusively: remove it so a retry is not stopped by it.
+    unlinkSync(page);
+    return fail(`${e.message}. The new page was removed; fix the manifest and run again.`);
+  }
 
   const e = result.entry;
   console.log(`scaffolded: ${e.series}, part ${e.part}: ${e.title} (${type}, draft)`);
