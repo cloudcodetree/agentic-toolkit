@@ -22,6 +22,7 @@ import os
 import re
 import stat
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import guardlib  # noqa: E402
@@ -33,6 +34,7 @@ SETTINGS = ".claude/quality-guardrails.json"
 GLOB_LIMIT = 200
 WALK_LIMIT = 5000       # files listed in a guarded folder to test against `find -delete` name tests
 PROJECT_WALK_LIMIT = 50000  # files looked at in the project for a production file a hard link shares
+WALK_SECONDS = 8        # longest all inode walks of one call may take, well under the hook's 15 s timeout
 
 _KNOWN_VARIABLE = re.compile(r"\$(HOME|PWD|CLAUDE_PROJECT_DIR)(?![A-Za-z0-9_])")
 _UNREADABLE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*|\$.?|`|" + re.escape(shellparse.DYNAMIC))
@@ -56,10 +58,11 @@ def hard_linked(path):
     return (info.st_dev, info.st_ino)
 
 
-def files_under(path, keep=None, limit=WALK_LIMIT):
+def files_under(path, keep=None, limit=WALK_LIMIT, deadline=None):
     """Regular files at or under a path, as (path, (device, inode)), with no symlink followed.
 
-    `keep` filters by path before the file is read. None when there are more than `limit` to look at.
+    `keep` filters by path before the file is read. None when there are more than `limit` to look
+    at, or the deadline (a time.monotonic() value) passes first.
     """
     try:
         info = os.lstat(path)
@@ -72,6 +75,8 @@ def files_under(path, keep=None, limit=WALK_LIMIT):
     found, seen = [], 0
     for folder, dirs, files in os.walk(path):
         dirs[:] = [name for name in dirs if name != ".git"]
+        if deadline is not None and time.monotonic() > deadline:
+            return None
         for name in files:
             seen += 1
             if seen > limit:
@@ -105,6 +110,9 @@ class Guard(object):
         ]
         self.always = [(trust.record_path(), "the guardrails trust record")]
         self._main = False      # main checkout of the session's repository, found on first use
+        self.deadline = time.monotonic() + WALK_SECONDS
+        self.pending = []       # inode checks, run by finish() once every name has been checked
+        self._inodes = None
 
     def guarded(self):
         """The paths this session may not write, with a label for each."""
@@ -171,35 +179,82 @@ class Guard(object):
                 self.deny_production(what, shown, pattern)
         key = hard_linked(real)
         if key:
-            self.check_hard_link(key, what, shown)
+            self.pending.append(("file", key, what, shown))
         if self.rules["main_checkout_read_only"]:
             self.check_main(real, shown, what)
 
-    def check_hard_link(self, key, what, shown):
-        """A file with several names: refuse when one of them is a guarded file or a production config file."""
-        for path, label in self.guarded():
-            found = files_under(os.path.realpath(path))
-            if found is None:
-                self.deny_unchecked(what, shown, label)
-            if any(inode == key for _, inode in found):
-                self.deny_own(what, shown, label)
+    def production(self, path):
+        """The production pattern a path matches, read relative to the project, or None."""
         patterns = self.rules["production_patterns"]
-        if patterns:
-            keep = lambda full: guardlib.listed(guardlib.relative(full, self.root), patterns) is not None
-            found = files_under(self.root, keep, PROJECT_WALK_LIMIT)
-            if found is None:
-                self.deny_unchecked(what, shown, "the project")
-            for full, inode in found:
-                if inode == key:
-                    self.deny_production(what, shown, guardlib.listed(guardlib.relative(full, self.root), patterns))
+        return guardlib.listed(guardlib.relative(path, self.root), patterns) if patterns else None
 
-    def check_link_source(self, source, folder):
-        """A source of ln, cp -l or rsync --link-dest: the link it makes is a second name for the source."""
+    def inodes(self, what, shown):
+        """(guarded inodes to labels, production inodes to patterns), built once per call. Refuses when a walk
+        passes its file limit or the deadline."""
+        if self._inodes is None:
+            guarded = {}
+            for path, label in self.guarded():
+                found = files_under(os.path.realpath(path), None, WALK_LIMIT, self.deadline)
+                if found is None:
+                    self.deny_unchecked(what, shown, label)
+                for _, key in found:
+                    guarded.setdefault(key, label)
+            production = {}
+            if self.rules["production_patterns"]:
+                found = files_under(self.root, lambda full: self.production(full) is not None,
+                                    PROJECT_WALK_LIMIT, self.deadline)
+                if found is None:
+                    self.deny_unchecked(what, shown, "the project")
+                for full, key in found:
+                    production.setdefault(key, self.production(full))
+            self._inodes = (guarded, production)
+        return self._inodes
+
+    def finish(self):
+        """Run the inode checks, after every name was checked: a file with several names is the file it shares."""
+        for kind, item, what, shown in self.pending:
+            guarded, production = self.inodes(what, shown)
+            if kind == "file":
+                keys = [item]
+            else:       # a folder a link is made to: every file in it gets a second name
+                found = files_under(item, None, PROJECT_WALK_LIMIT, self.deadline)
+                if found is None:
+                    self.deny_unchecked(what, shown, "that folder")
+                for full, _ in found:
+                    pattern = self.production(full)
+                    if pattern:
+                        self.deny_production(what, guardlib.relative(full, self.root), pattern)
+                keys = [key for _, key in found]
+            for key in keys:
+                if key in guarded:
+                    self.deny_own(what, shown, guarded[key])
+                if key in production:
+                    self.deny_production(what, shown, production[key])
+
+    def check_link_word(self, word, bases, folder):
+        """A word of a link-making command: refuse unless it can be read and leads nowhere guarded."""
         what = "this command's link to"
-        if shellparse.is_dynamic(source):
-            self.check_name(source, what)
-            return
-        named = os.path.normpath(os.path.join(folder, os.path.expanduser(source)))
+        known = {"HOME": os.path.expanduser("~"), "PWD": folder, "CLAUDE_PROJECT_DIR": self.root}
+        word = _KNOWN_VARIABLE.sub(lambda match: known[match.group(1)], word or "")
+        if not word or shellparse.is_dynamic(word):
+            guardlib.deny(
+                "path-guard blocked this command: it makes a link, and the path '%s' is held in a variable or comes "
+                "from another command, so the guard cannot tell what the link would point at. Write the path out "
+                "in full." % word)
+        for base in bases:
+            named = os.path.normpath(os.path.join(base, os.path.expanduser(word)))
+            paths = [named]
+            if any(char in word for char in "*?["):
+                matches = glob.glob(named)
+                if len(matches) > GLOB_LIMIT:
+                    guardlib.deny(
+                        "path-guard blocked this command: it makes links to '%s', which matches more than %d "
+                        "paths, too many to check. Name fewer files." % (word, GLOB_LIMIT))
+                paths = matches or paths
+            for path in paths:
+                self.check_link_path(path, what)
+
+    def check_link_path(self, named, what):
         real = os.path.realpath(named)
         shown = guardlib.relative(named, self.root)
         for path, label in self.guarded():
@@ -207,15 +262,22 @@ class Guard(object):
             if inside(named, path) or inside(real, held) or inside(path, named) or inside(held, real):
                 self.deny_own(what, shown, label)
         for candidate in (named, real):
-            pattern = guardlib.listed(guardlib.relative(candidate, self.root), self.rules["production_patterns"])
+            pattern = self.production(candidate)
             if pattern:
                 self.deny_production(what, shown, pattern)
+        if os.path.isdir(real):
+            self.pending.append(("folder", real, what, shown))
+        else:
+            key = hard_linked(real)
+            if key:
+                self.pending.append(("file", key, what, shown))
 
     def deny_unchecked(self, what, shown, label):
         guardlib.deny(
-            "path-guard blocked %s '%s': the file has more than one name (a hard link), and there are too many files "
-            "in %s to check whether one of them is the same file. Write to a file with a single name, or ask the "
-            "user to make this change." % (what, shown, label))
+            "path-guard blocked %s '%s': the file has more than one name, or the link would give files a second "
+            "name, and the guard could not check %s in time or within its file limit for a guarded or production "
+            "file with the same name. Write to a file with a single name, or ask the user to make this change."
+            % (what, shown, label))
 
     def holds(self, written, real, path, how, names):
         """True when the command removes, moves or replaces a folder that holds the guarded path."""
@@ -285,22 +347,70 @@ class Guard(object):
             "there. Gitignored files stay writable." % (what, shown))
 
 
-def link_sources(command):
-    """Paths a command makes a second name for: every path of `ln`, the sources of `cp -l` and `--link`,
-    and the folder of rsync's `--link-dest`."""
+def _long(word, option, shortest):
+    """True when a long option is `option` or an abbreviation of it at least as long as `shortest`."""
+    key = word.split("=", 1)[0]
+    return len(key) >= len(shortest) and option.startswith(key)
+
+
+# Long options of rsync that hard-link or compare against a folder, with their shortest unambiguous forms.
+_RSYNC_REFERENCES = (("--link-dest", "--link-"), ("--copy-dest", "--copy-de"), ("--compare-dest", "--compa"))
+
+
+def link_refs(command, folder):
+    """The words a link-making command reads paths from, each with the folders a relative one is read from.
+
+    Covers `ln` and `link` with any flags, `cp` with -l, -s, --link or --symbolic-link (or an abbreviation),
+    and rsync's --link-dest, --copy-dest and --compare-dest. Every word that is not an option is taken,
+    the destination too, so a flag value read as a path only adds a check. [] for any other command.
+    """
     name, args = command.name, command.argv[1:]
-    if name == "ln":
-        return [word for word in args if not word.startswith("-")]
-    if name == "cp" and any(word == "--link" or re.match(r"^-[A-Za-z]*l[A-Za-z]*$", word) for word in args):
-        return [word for word in args if not word.startswith("-")]
     if name == "rsync":
-        found = []
+        positional = [word for word in args if not word.startswith("-")]
+        destination = os.path.join(folder, positional[-1]) if positional else folder
+        refs = []
         for i, word in enumerate(args):
             flag, joined, value = word.partition("=")
-            if flag == "--link-dest":
-                found.append(value if joined else (args[i + 1] if i + 1 < len(args) else ""))
-        return [word for word in found if word]
-    return []
+            if any(_long(flag, option, shortest) for option, shortest in _RSYNC_REFERENCES):
+                value = value if joined else (args[i + 1] if i + 1 < len(args) else "")
+                refs.append((value, [destination, folder]))
+        return refs
+    options = [word for word in args if word.startswith("-") and word not in ("-", "--")]
+    short = "".join(word[1:] for word in options if not word.startswith("--"))
+    if name == "cp":
+        linking = ("l" in short or "s" in short
+                   or any(_long(word, "--link", "--l") or _long(word, "--symbolic-link", "--sy") for word in options))
+        if not linking:
+            return []
+        symbolic = "s" in short or any(_long(word, "--symbolic-link", "--sy") for word in options)
+    elif name in ("ln", "link"):
+        symbolic = name == "ln" and ("s" in short or any(_long(word, "--symbolic", "--sy") for word in options))
+    else:
+        return []
+    words, target, ended = [], None, False
+    for i, word in enumerate(args):
+        if ended or not word.startswith("-") or word == "-":
+            words.append(word)
+        elif word == "--":
+            ended = True
+        elif "=" in word and word.startswith("--"):
+            value = word.split("=", 1)[1]
+            words.append(value)
+            if _long(word, "--target-directory", "--ta"):
+                target = value
+        elif word in ("-t", "--target-directory") and i + 1 < len(args):
+            target = args[i + 1]
+        elif not word.startswith("--") and "t" in word[1:] and not word.endswith("t"):
+            target = word[word.index("t", 1) + 1:]      # -tFOLDER
+            words.append(target)
+    parent = folder
+    if target is not None:
+        parent = os.path.join(folder, target)
+    elif len(words) >= 2:
+        destination = os.path.join(folder, words[-1])
+        parent = destination if os.path.isdir(destination) else os.path.dirname(destination)
+    bases = [folder, parent] if symbolic and parent != folder else [folder]
+    return [(word, bases) for word in words]
 
 
 def guarded_names(path):
@@ -381,6 +491,7 @@ def body():
         path = data.get("file_path") or data.get("notebook_path")
         if isinstance(path, str):
             guard.check_one(os.path.normpath(os.path.join(guard.cwd, os.path.expanduser(path))), "this %s of" % tool)
+            guard.finish()
         return
     if tool != "Bash" or not isinstance(data.get("command"), str):
         return
@@ -397,8 +508,8 @@ def body():
     for command in parsed.commands:
         folder, _ = shellparse.resolve_dir(guard.cwd, command.dirs)
         names = shellparse.find_parts(command.argv[1:])[1] if command.name == "find" else None
-        for source in link_sources(command):
-            guard.check_link_source(source, folder)
+        for word, bases in link_refs(command, folder):
+            guard.check_link_word(word, bases, folder)
         for target, how in shellparse.write_targets(command):
             guard.check(target, folder, "this command's write to", how, names)
     for chunk in parsed.unparsed:
@@ -407,6 +518,7 @@ def body():
             if token and not shellparse.is_dynamic(token):
                 guard.check_one(os.path.normpath(os.path.join(guard.cwd, os.path.expanduser(token))),
                                 "this command, which it could not read and which names")
+    guard.finish()
 
 
 if __name__ == "__main__":

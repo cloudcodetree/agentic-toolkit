@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, linkSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { HOME, PLUGIN, bash, cases, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write } from './harness.mjs';
+import {
+  HOME, PLUGIN, bash, cases, cleanEnv, edit, git, hook, multiEdit, notebookEdit, project, put, tempDir, write,
+} from './harness.mjs';
 
 // ---- production config files ----
 const dir = project();
@@ -290,6 +293,9 @@ put(linked, '.claude/quality-guardrails-state/audit.jsonl', '{}\n');
 const stateAlias = join(tempDir(), 'audit-copy.jsonl');
 linkSync(join(linked, '.claude/quality-guardrails-state/audit.jsonl'), stateAlias);
 put(linked, '.env.production', 'PORT=80\n');
+put(linked, 'deploy/prod.tfvars', 'size = 3\n');
+put(linked, 'notes/deep/keep.txt', 'x\n');
+put(linked, 'src/a.txt', 'x\n');
 const prodAlias = join(linked, 'notes/env.txt');
 put(linked, 'notes/keep.txt', 'x\n');
 linkSync(join(linked, '.env.production'), prodAlias);
@@ -307,7 +313,53 @@ cases('path-guard', { dir: linked, env: { CLAUDE_PLUGIN_ROOT: fakePlugin } }, [
   ['allow', 'Write to a hard-linked file that is not guarded', write(plainB)],
   ['allow', 'ln -s README.md readme-link'],
   ['allow', 'cp -l README.md readme-copy'],
+  // A relative symlink source is read from the link's folder, not the working folder.
+  ['block', 'ln -s ../.env.production notes/env && echo A=1 > notes/env'],
+  ['block', 'ln -s ../../.claude/quality-guardrails.json notes/deep/s'],
+  // A source held in a variable or written as a glob.
+  ['block', 'ln "$F" notes/x'],
+  ['block', 'ln .env.pr?duction notes/x'],
+  ['block', 'ln -s .env.* notes/'],
+  // Other ways to make a link.
+  ['block', 'link .env.production notes/x'],
+  ['block', `cp -s ${join(linked, '.env.production')} notes/x`],
+  ['block', 'cp --sym .env.production notes/x'],
+  ['block', 'cp --li .env.production notes/x'],
+  // rsync reads a relative --link-dest from the destination.
+  ['block', 'rsync -a --link-dest=../.claude src/ dst/'],
+  ['block', 'rsync -a --copy-dest=../deploy src/ dst/'],
+  // A folder that holds production config.
+  ['block', 'cp -al deploy backup'],
+  ['block', 'ln -s deploy notes/d'],
+  ['allow', 'ln -s notes/keep.txt k'],
+  ['allow', 'rsync -a src/ dst/'],
+  ['block', 'cp -al notes backup'],
+  ['allow', 'cp -al src backup'],
 ]);
+
+// A walk that runs out of time refuses, well inside the hook's own timeout.
+const WALK_DRIVER = `
+import importlib.util, io, json, sys
+spec = importlib.util.spec_from_file_location("path_guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+for name, value in json.loads(sys.argv[2]).items():
+    setattr(guard, name, value)
+sys.stdin = io.StringIO(sys.argv[3])
+try:
+    guard.body()
+except SystemExit:
+    pass
+`;
+test('path-guard refuses a write to a hard-linked file when its inode walk runs out of time', () => {
+  const event = (file) => JSON.stringify({ session_id: 's', cwd: linked, ...write(file) });
+  const run = (limits) => spawnSync('python3', ['-I', '-B', '-c', WALK_DRIVER, join(PLUGIN, 'hooks/path-guard.py'),
+    JSON.stringify(limits), event(plainB)], { cwd: linked, env: cleanEnv({ CLAUDE_PROJECT_DIR: linked }), encoding: 'utf8' });
+  const late = run({ WALK_SECONDS: 0 });
+  assert.match(late.stdout, /"deny"/);
+  assert.match(late.stdout, /could not check/);
+  assert.doesNotMatch(run({}).stdout, /"deny"/, 'with time to walk, an unguarded hard link is allowed');
+});
 cases('path-guard', { dir: switchedOff }, [
   ['allow', 'a command too nested to read that names no trust piece, with path_guard off', nested(7, 'ls')],
 ]);
