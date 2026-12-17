@@ -194,8 +194,9 @@ test('guardrails-trust --yes asks at the terminal, and refuses with none, as in 
   const record = join(HOME, '.claude', 'quality-guardrails.trust.json');
   const recorded = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8'))[dir] : undefined);
 
+  // Its own session, so it has no terminal even when the tests run in one: the case a tool call is in.
   const piped = spawnSync(process.execPath, [join(PLUGIN, 'bin', 'guardrails-trust'), '--yes'], {
-    cwd: dir, env: cleanEnv(), encoding: 'utf8', input: 'yes\n',
+    cwd: dir, env: cleanEnv(), encoding: 'utf8', input: 'yes\n', detached: true,
   });
   assert.equal(piped.status, 2, 'a yes on stdin is not a confirmation');
   assert.match(piped.stderr, /needs you to confirm at a terminal/);
