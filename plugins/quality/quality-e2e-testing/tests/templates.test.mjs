@@ -2,7 +2,7 @@
 // folder they load, read and answer as the README says.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
@@ -31,6 +31,11 @@ test('copying never overwrites: it keeps, or writes beside with --beside', () =>
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /wrote beside\s+e2e\/judge-rules.md.new/);
   assert.equal(readFileSync(join(project, 'e2e/judge-rules.md'), 'utf8'), 'my rules\n');
+  writeFileSync(join(project, 'e2e/judge-rules.md.new'), 'my half-done merge\n');
+  const third = spawnSync(process.execPath, [SCRIPT, '--to', project, '--beside'], { encoding: 'utf8' });
+  assert.equal(third.status, 0, third.stderr);
+  assert.match(third.stdout, /kept \(exists\)\s+e2e\/judge-rules.md.new/);
+  assert.equal(readFileSync(join(project, 'e2e/judge-rules.md.new'), 'utf8'), 'my half-done merge\n', 'a .new file is never overwritten');
 });
 
 test('a dry run writes nothing, and --no-ci leaves the workflow out', () => {

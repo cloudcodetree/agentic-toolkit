@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // Copies the plugin's templates into a project once. A path segment that starts with `dot-`
 // becomes a dot folder or file (dot-claude -> .claude). A file that exists is never overwritten:
-// it is listed as kept, or with --beside the template is written next to it as <name>.new.
+// it is listed as kept, or with --beside the template is written next to it as <name>.new. A
+// <name>.new that exists is kept too.
 // A destination that is a symlink, or sits under a symlinked folder, is refused and the exit
 // code is 1. No network, no install.
 //   node copy-templates.mjs [--to <project>] [--dry-run] [--beside] [--no-ci]
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createFile, lexists, linkOnPath, safeWrite } from '../../../bin/lib/safe-write.mjs';
+import { createFile, lexists, linkOnPath } from '../../../bin/lib/safe-write.mjs';
 
 export const TEMPLATES = resolve(dirname(fileURLToPath(import.meta.url)), '../../../templates');
 
@@ -33,15 +34,15 @@ export function plan(project, { beside = false, ci = true, templates = TEMPLATES
       if (!lexists(join(project, to))) return { from: rel, to, action: 'create' };
       if (!beside) return { from: rel, to, action: 'keep' };
       const next = `${to}.new`;
-      return { from: rel, to: next, action: linkOnPath(join(project, next), project) ? 'refuse' : 'beside' };
+      if (linkOnPath(join(project, next), project)) return { from: rel, to: next, action: 'refuse' };
+      return { from: rel, to: next, action: lexists(join(project, next)) ? 'keep' : 'beside' };
     });
 }
 
-/** Writes the create steps as new files ('wx'), and the beside steps as <name>.new. */
+/** Writes the create and beside steps as new files ('wx'): one that appeared since the plan fails. */
 export function apply(project, steps, templates = TEMPLATES) {
   for (const step of steps) {
-    const write = { create: createFile, beside: safeWrite }[step.action];
-    if (write) write(join(project, step.to), readFileSync(join(templates, step.from)), { root: project });
+    if (step.action === 'create' || step.action === 'beside') createFile(join(project, step.to), readFileSync(join(templates, step.from)), { root: project });
   }
 }
 
