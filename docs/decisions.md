@@ -11,6 +11,13 @@ Back to the [hub](HOME.md).
 
 Newest first. One entry per decision: a direction chosen, a direction reversed, or a constraint found. An entry is never edited after the fact. A reversal is a new entry that names the one it replaces.
 
+## 2026-12-16: The private-terms list is plain text by default and reaches CI only as an Actions secret
+
+- **Decision:** Each line of the private-terms list is plain text, `re:<regex>` or `text:<literal>`. A line that holds regex syntax with no prefix stops the check. CI reads the list only from the `HARVEST_PRIVATE_TERMS` Actions secret, never from the checkout. Pull requests from forks and Dependabot get no list, and the maintainer reads those changes before merging. The Dependabot copy of the secret is deleted.
+- **Why:** An audit found that a name with a regex character in it was matched as a pattern, and a broken one could stop the check or match nothing. A pull request could also commit its own list. A Dependabot bump changes the actions the job runs, so it should not see the list at all. Merged in pull requests #7 and #9.
+- **Instead of:** Every line a regex, as before. Every line plain text, which loses patterns. Keeping the Dependabot copy, one more place that holds the list.
+- **Status:** active
+
 ## 2026-12-16: CodeRabbit reviews a pull request when asked
 
 - **Decision:** Each pull request asks CodeRabbit for its review by ticking "Trigger review" in CodeRabbit's skip comment. This narrows the 2026-12-14 entry: CodeRabbit no longer reviews every pull request on its own.

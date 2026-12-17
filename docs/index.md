@@ -39,13 +39,13 @@ Back to the [hub](HOME.md).
 
 | Page | Entries | Newest |
 |---|---|---|
-| [Decision log](decisions.md) | 11 | 2026-12-16 |
+| [Decision log](decisions.md) | 12 | 2026-12-16 |
 
 ## Lessons
 
 | Page | Entries | Newest |
 |---|---|---|
-| [Lessons](lessons.md) | 13 | 2026-12-14 |
+| [Lessons](lessons.md) | 14 | 2026-12-16 |
 
 ## Unverified claims
 
