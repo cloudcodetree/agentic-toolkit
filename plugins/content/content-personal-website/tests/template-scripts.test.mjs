@@ -220,8 +220,8 @@ test('draft pages in a build are reported, and the preview header is added once'
     writeFileSync(path.join(out, 'tutorials/a-lesson-in-progress/index.html'), 'x');
     assert.deepEqual(leakedDrafts(root, out), ['/tutorials/a-lesson-in-progress/']);
     writeFileSync(path.join(out, '_headers'), '/*\n  X-Frame-Options: DENY\n');
-    assert.equal(markPreview(out), 'added');
-    assert.equal(markPreview(out), 'already present');
+    assert.equal(markPreview(out, root), 'added');
+    assert.equal(markPreview(out, root), 'already present');
     writeFileSync(path.join(out, 'index.html'), '<html></html>');
     writeFileSync(path.join(out, 'robots.txt'), 'Allow: /\n');
     const r = node(path.join(root, 'scripts/check-build.mjs'), ['--expect', 'production'], root);

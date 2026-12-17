@@ -12,7 +12,7 @@ import { buildSearch } from '../templates/site/scripts/build-search.mjs';
 import { markPreview } from '../templates/site/scripts/check-build.mjs';
 import { writeFileSafe } from '../templates/site/scripts/lib/write.mjs';
 import { main as uploadMain, saveIndex } from '../templates/hosting-edge/scripts/upload-images.mjs';
-import { makeSite, run, tempDir } from './helpers.mjs';
+import { makeSite, node, run, tempDir } from './helpers.mjs';
 
 /** An outside folder next to `root`'s parent; `victim` is a path in it that must stay absent. */
 function outsideOf(root) {
@@ -162,6 +162,28 @@ test('the template build scripts refuse a dangling symlink at their output', () 
     plant(root, 'out/_headers', victim);
     assert.throws(() => markPreview(path.join(root, 'out'), root), /symlink/);
     assert.equal(existsSync(victim), false);
+  } finally { cleanup(); }
+});
+
+test('check-build --mark-preview refuses an out folder that is a link, or one outside the project', () => {
+  const { root, cleanup } = makeSite();
+  try {
+    const { outside } = outsideOf(root);
+    writeFileSync(path.join(outside, 'index.html'), '<html></html>');
+    writeFileSync(path.join(outside, '_headers'), 'mine\n');
+    symlinkSync(outside, path.join(root, '..cache'));
+    for (const out of ['..cache', outside]) {
+      const r = node(path.join(root, 'scripts/check-build.mjs'), ['--mark-preview', '--out', out], root);
+      assert.notEqual(r.status, 0, out);
+      assert.match(r.stderr, /symlink|outside/, out);
+    }
+    assert.throws(() => markPreview(outside, root), /outside/);
+    assert.equal(readFileSync(path.join(outside, '_headers'), 'utf8'), 'mine\n');
+    mkdirSync(path.join(root, 'out'));
+    writeFileSync(path.join(root, 'out/index.html'), '<html></html>');
+    const ok = node(path.join(root, 'scripts/check-build.mjs'), ['--mark-preview'], root);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(readFileSync(path.join(root, 'out/_headers'), 'utf8'), /noindex/);
   } finally { cleanup(); }
 });
 
