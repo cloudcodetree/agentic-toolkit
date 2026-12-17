@@ -154,6 +154,43 @@ test('quality-gate trusts nothing through a symlinked trust record, or one for a
   assert.match(linked.stderr, /is not trusted/);
 });
 
+test('a linked worktree takes the main checkout\'s trust for the same command, and only that', () => {
+  const counter = join(tempDir(), 'runs');
+  const settings = gate(`echo run >> ${counter}; exit 1`);
+  const main = project({ repo: true, settings });
+  const tree = join(tempDir(), 'tree');
+  git(main, 'worktree', 'add', '-q', tree);
+  put(tree, '.claude/quality-guardrails.json', JSON.stringify(settings));
+  assert.equal(hook('quality-gate', stop(), { dir: tree }).decision, 'allow', 'nothing is trusted yet');
+  assert.equal(runs(counter), 0);
+
+  trust(main);
+  assert.equal(hook('quality-gate', stop(), { dir: tree }).decision, 'block');
+  assert.equal(runs(counter), 1, 'the command trusted in the main checkout ran in the worktree');
+  assert.match(trustCli(tree).stdout, /quality_gate: trusted/);
+
+  put(tree, '.claude/quality-guardrails.json', JSON.stringify(gate(`echo changed >> ${counter}; exit 1`)));
+  const changed = hook('quality-gate', stop(), { dir: tree });
+  assert.equal(changed.decision, 'allow');
+  assert.equal(runs(counter), 1, 'a command the main checkout did not trust did not run');
+  assert.match(changed.stderr, /is not trusted for this project/);
+});
+
+test('a .git file alone takes no other project\'s trust', () => {
+  const counter = join(tempDir(), 'runs');
+  const settings = gate(`echo run >> ${counter}; exit 1`);
+  const main = project({ repo: true, settings });
+  trust(main);
+  const tree = join(tempDir(), 'tree');
+  git(main, 'worktree', 'add', '-q', tree);
+  const fake = project({ settings });
+  for (const link of [`gitdir: ${join(main, '.git')}\n`, readFileSync(join(tree, '.git'), 'utf8')]) {
+    put(fake, '.git', link);
+    assert.equal(hook('quality-gate', stop(), { dir: fake }).decision, 'allow', link);
+  }
+  assert.equal(runs(counter), 0, 'a folder the worktree list does not name back took no trust');
+});
+
 test('guardrails-trust shows what would run, and writes the record only with --yes', () => {
   const dir = project({ repo: true, settings: gate('make check') });
   const shown = trustCli(dir);

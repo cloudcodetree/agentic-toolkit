@@ -15,6 +15,7 @@ Not bound: test code and scripts those commands load. A trusted command runs the
 project's current code, as running it by hand would.
 
 Record: ~/.claude/quality-guardrails.trust.json, { "<real project path>": { "<setting>": "<sha256>" } }.
+A linked git worktree also takes its main checkout's entry: the same hash trusts it there too.
 The hash is the sha256 of compact JSON of the subject, with every character outside ASCII
 written as a lowercase \\uXXXX escape. A command with a character outside printable ASCII
 is never trusted, since it can hide what runs.
@@ -145,15 +146,56 @@ def _record():
     return data if isinstance(data, dict) else {}
 
 
+def _read_line(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.readline().strip()
+
+
+def main_checkout(root):
+    """The main checkout of the linked git worktree at root, or None when root is not one.
+
+    Read from the files git writes, not by running git. The worktree's .git file names a folder
+    under the main checkout's .git/worktrees/, and that folder's gitdir file must name the
+    worktree's .git back. A .git file alone, such as a download can carry, links to nothing.
+    """
+    link = os.path.join(root, ".git")
+    if os.path.islink(link) or not os.path.isfile(link):
+        return None
+    try:
+        first = _read_line(link)
+        if not first.startswith("gitdir: "):
+            return None
+        gitdir = os.path.realpath(os.path.join(root, first[len("gitdir: "):]))
+        back = _read_line(os.path.join(gitdir, "gitdir"))
+        common = os.path.realpath(os.path.join(gitdir, _read_line(os.path.join(gitdir, "commondir"))))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if os.path.realpath(os.path.join(gitdir, back)) != os.path.realpath(link):
+        return None
+    if os.path.basename(common) != ".git" or os.path.dirname(gitdir) != os.path.join(common, "worktrees"):
+        return None
+    return os.path.dirname(common)
+
+
 def state(root, subject):
-    """'trusted', 'changed', 'untrusted' or 'refused' for this subject in this project."""
+    """'trusted', 'changed', 'untrusted' or 'refused' for this subject in this project.
+
+    A linked worktree also takes the main checkout's trust for the same subject, so a command
+    trusted once in the main checkout runs in each worktree whose settings ask for the same thing.
+    """
     if not usable(subject):
         return "refused"
-    entry = _record().get(os.path.realpath(root))
-    known = entry.get(subject[0]) if isinstance(entry, dict) else None
-    if not isinstance(known, str):
-        return "untrusted"
-    return "trusted" if known == digest(subject) else "changed"
+    record = _record()
+    want = digest(subject)
+    status = "untrusted"
+    for place in (root, main_checkout(root)):
+        entry = record.get(os.path.realpath(place)) if place else None
+        known = entry.get(subject[0]) if isinstance(entry, dict) else None
+        if known == want:
+            return "trusted"
+        if isinstance(known, str):
+            status = "changed"
+    return status
 
 
 def trusted(root, subject):
