@@ -1,11 +1,12 @@
 // site-init: copy the starter site, and optionally the edge hosting files, into a folder.
 // Never overwrites: a file that exists and differs gets the new version beside it as <name>.new.
+// A <name>.new that exists is kept as well.
 // Never writes through a symlink: such a path is listed as refused and the exit code is 1.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, slugify } from './common.mjs';
-import { createFile, lexists, linkOnPath, safeWrite } from './safe-write.mjs';
+import { createFile, lexists, linkOnPath } from './safe-write.mjs';
 
 export const TEMPLATES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates');
 export const SECTIONS = ['blog', 'projects', 'tutorials', 'resume'];
@@ -86,7 +87,10 @@ export function plan(target, options) {
       const full = path.join(target, dest);
       let action = 'create';
       if (linkOnPath(full, target) || linkOnPath(`${full}.new`, target)) action = 'refuse';
-      else if (lexists(full)) action = readFileSync(full).equals(content) ? 'unchanged' : 'conflict';
+      else if (lexists(full)) {
+        if (readFileSync(full).equals(content)) action = 'unchanged';
+        else action = lexists(`${full}.new`) ? 'pending' : 'conflict';
+      }
       files.push({ dest, full, target, content, action });
     }
   }
@@ -96,7 +100,7 @@ export function plan(target, options) {
 export function apply(files) {
   for (const f of files) {
     if (f.action === 'create') createFile(f.full, f.content, { root: f.target });
-    else if (f.action === 'conflict') safeWrite(`${f.full}.new`, f.content, { root: f.target });
+    else if (f.action === 'conflict') createFile(`${f.full}.new`, f.content, { root: f.target });
   }
 }
 
@@ -148,6 +152,10 @@ export function cli(argv) {
   if (count('conflict').length) {
     console.log(`kept ${count('conflict').length} existing files; the template version is beside each as <name>.new:`);
     for (const f of count('conflict')) console.log(`  ${f.dest}`);
+  }
+  if (count('pending').length) {
+    console.log(`kept ${count('pending').length} existing files that differ; each already has a .new, both kept:`);
+    for (const f of count('pending')) console.log(`  ${f.dest}`);
   }
   if (count('refuse').length) {
     console.log(`refused ${count('refuse').length} files: a symlink is at the path or on the way to it. Remove the link and run again:`);

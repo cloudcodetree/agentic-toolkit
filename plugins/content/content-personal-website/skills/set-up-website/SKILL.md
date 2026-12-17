@@ -29,7 +29,7 @@ Also take the author name (defaults to the site name) and a one-line description
 
 ## Steps
 
-1. Check the folder. If it holds files, run `site-init <folder> ... --dry-run` first and show the list. `site-init` never overwrites: a file that differs gets the template version beside it as `<name>.new`.
+1. Check the folder. If it holds files, run `site-init <folder> ... --dry-run` first and show the list. `site-init` never overwrites: a file that differs gets the template version beside it as `<name>.new`, and a `<name>.new` that exists is kept.
 2. Copy the starter:
 
    ```
