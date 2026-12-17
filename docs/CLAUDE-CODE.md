@@ -14,7 +14,7 @@ This repo runs on its own plugins. No agent or hook is copied into `.claude/`.
 
 ## What is enabled
 
-`.claude/settings.json` enables five plugins from this repo's marketplace, at project scope. They load straight from `plugins/`, so an edit to a plugin applies on the next session.
+`.claude/settings.json` enables five plugins from this repo's marketplace, at project scope. They run from the installed copy in `~/.claude/plugins/cache/`, not from `plugins/`, so an edit to a plugin applies once it is merged and the installed copy is updated from the marketplace.
 
 | Plugin | What it gives this repo |
 |---|---|
@@ -54,7 +54,9 @@ This repo turns on three guards beyond the defaults:
 - The tests run before a session stops. About 25 seconds, and skipped when nothing changed since the last pass.
 - Every tool call is logged to `.claude/quality-guardrails-state/audit.jsonl`, which is gitignored.
 
-A session cannot edit `.claude/quality-guardrails.json` or anything under `plugins/quality/quality-guardrails/`. To work on the guardrails plugin, start the session with `GUARDRAILS_UNLOCK=1` in its environment.
+A session cannot edit `.claude/quality-guardrails.json` or the copy of `quality-guardrails` that runs, which sits in the plugin cache under `~/.claude/plugins/cache/`. `GUARDRAILS_UNLOCK=1` in the session's environment lifts that. The plugin's source in `plugins/quality/quality-guardrails/` is not the copy that runs, so a session edits it in a worktree like any other code. The change runs once it is merged and the installed copy is updated.
+
+The test gate runs only a command the user trusted. Trust given once in the main checkout covers each worktree whose test command and `package.json` test script match.
 
 When a guard blocks a call, say what was blocked and stop. Never reach the same step another way.
 

@@ -84,9 +84,9 @@ The project wiki is `docs/`. Its hub is `docs/HOME.md`: read its Status and Open
 - A plugin cannot carry rule files or a CLAUDE.md. Those need to be copied into a project.
 - A plugin's hooks run in every project where the plugin is enabled. Defaults must be safe everywhere.
 - A plugin's name prefixes every agent and command in it: `quality-code-review:code-reviewer`. Renaming a plugin renames all of them.
-- This repo runs its own `quality-guardrails`, `quality-code-review`, `engineering-feature-delivery` and `project-knowledge-base` plugins, loaded straight from `plugins/`. `docs/CLAUDE-CODE.md` says what each does here.
+- This repo runs its own `quality-guardrails`, `quality-code-review`, `engineering-feature-delivery` and `project-knowledge-base` plugins, from the installed copy in the plugin cache, not from `plugins/`. A plugin change runs once it is merged and that copy is updated. `docs/CLAUDE-CODE.md` says what each does here.
 - When a guard blocks a call, say what was blocked and stop. Never reach the same step another way.
-- A session cannot edit `.claude/quality-guardrails.json` or `plugins/quality/quality-guardrails/`. To work on that plugin, the session must start with `GUARDRAILS_UNLOCK=1`.
+- A session cannot edit `.claude/quality-guardrails.json` or the installed copy of `quality-guardrails` in the plugin cache, unless it started with `GUARDRAILS_UNLOCK=1`. The plugin's source in `plugins/quality/quality-guardrails/` is edited in a worktree like any other. Why: [Guards](docs/CLAUDE-CODE.md#guards).
 - The secrets guard refuses a file that holds a secret-shaped string. Build test fixtures by joining strings.
 - Set up or change this repo's Claude settings with the `project-ai-setup` plugin, never an older scaffolder: it seeds no hooks or agents into `.claude/`.
 - `claude plugin details` undercounts pieces in subfolders. The session init event is the truth.
