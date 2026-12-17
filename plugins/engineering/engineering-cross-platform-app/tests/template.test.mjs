@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fillTemplate } from '../bin/lib/package.mjs';
@@ -34,6 +34,21 @@ test('the copy writes into an empty folder, a dry run writes nothing, and nothin
   const beside = copyTemplate(dest, { beside: true });
   assert.ok(beside.some((p) => p.action === 'beside' && p.path === 'package.json.template'));
   assert.ok(existsSync(join(dest, 'package.json.template')));
+});
+
+test('copies keep the template file modes, beside files included, and an existing beside file is kept', () => {
+  const dest = scratch();
+  const script = 'packaging/linux/install.sh.in';
+  const mode = (file) => statSync(join(dest, file)).mode & 0o777;
+  copyTemplate(dest);
+  assert.equal(mode(script) & 0o111, 0o111 & ~process.umask(), 'the install script stays executable');
+  assert.equal(mode('package.json') & 0o111, 0, 'a plain file stays plain');
+  copyTemplate(dest, { beside: true });
+  assert.equal(mode(`${script}.template`) & 0o111, 0o111 & ~process.umask());
+  writeFileSync(join(dest, `${script}.template`), 'my merge notes\n');
+  const again = copyTemplate(dest, { beside: true });
+  assert.deepEqual(again.find((p) => p.path.startsWith(`${script}.template`)), { action: 'exists', path: `${script}.template` });
+  assert.equal(readFileSync(join(dest, `${script}.template`), 'utf8'), 'my merge notes\n');
 });
 
 test('the copied skeleton passes its own structure, environment and translation checks', () => {

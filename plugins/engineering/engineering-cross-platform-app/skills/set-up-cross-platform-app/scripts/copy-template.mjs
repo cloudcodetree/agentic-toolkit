@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Copies the plugin's monorepo template into a project. A path segment `dot-x` becomes `.x`.
 // A file that exists is never overwritten: it is listed, and with --beside the template's version
-// is written next to it as <file>.template for a person to merge. A destination that is a symlink,
+// is written next to it as <file>.template for a person to merge; a <file>.template that exists is
+// kept too. Each copy keeps the template file's mode. A destination that is a symlink,
 // or sits under a symlinked folder, is never written through: it is listed as refused, exit code 1.
 //   node copy-template.mjs <destination> [--dry-run] [--beside]
 // One line per file: `write <path>`, `exists <path>`, `beside <path>.template` or `refuse <path>`.
@@ -9,7 +10,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createFile, lexists, linkOnPath, realDir, safeWrite, trustedPlace } from '../../../bin/lib/safe-write.mjs';
+import { createFile, lexists, linkOnPath, realDir, trustedPlace } from '../../../bin/lib/safe-write.mjs';
 
 export const TEMPLATE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'templates', 'monorepo');
 
@@ -42,15 +43,18 @@ export function copyTemplate(destination, { dryRun = false, beside = false, temp
   for (const source of sources) {
     const path = targetName(relative(template, source));
     const target = join(dest, path);
+    // The template's own mode, so an executable script stays executable.
+    const mode = statSync(source).mode & 0o777;
     if (linkOnPath(target, root)) plan.push({ action: 'refuse', path });
     else if (!lexists(target)) {
       plan.push({ action: 'write', path });
-      if (!dryRun) createFile(target, readFileSync(source), { root });
+      if (!dryRun) createFile(target, readFileSync(source), { root, mode });
     } else if (!beside) plan.push({ action: 'exists', path });
     else if (linkOnPath(`${target}.template`, root)) plan.push({ action: 'refuse', path: `${path}.template` });
+    else if (lexists(`${target}.template`)) plan.push({ action: 'exists', path: `${path}.template` });
     else {
       plan.push({ action: 'beside', path: `${path}.template` });
-      if (!dryRun) safeWrite(`${target}.template`, readFileSync(source), { root });
+      if (!dryRun) createFile(`${target}.template`, readFileSync(source), { root, mode });
     }
   }
   return plan;
