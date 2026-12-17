@@ -32,6 +32,7 @@ HOOK = "path-guard"
 SETTINGS = ".claude/quality-guardrails.json"
 GLOB_LIMIT = 200
 WALK_LIMIT = 5000       # files listed in a guarded folder to test against `find -delete` name tests
+PROJECT_WALK_LIMIT = 50000  # files looked at in the project for a production file a hard link shares
 
 _KNOWN_VARIABLE = re.compile(r"\$(HOME|PWD|CLAUDE_PROJECT_DIR)(?![A-Za-z0-9_])")
 _UNREADABLE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*|\$.?|`|" + re.escape(shellparse.DYNAMIC))
@@ -44,13 +45,47 @@ def inside(path, folder):
     return path == folder or path.startswith(folder + os.sep)
 
 
-def same_file(written, guarded):
-    """True when an existing file is a guarded file under another name, such as a hard link to it."""
+def hard_linked(path):
+    """(device, inode) of an existing regular file that has more than one name, else None."""
     try:
-        one, two = os.stat(written), os.stat(guarded)
+        info = os.stat(path)
     except (OSError, ValueError):
-        return False
-    return stat.S_ISREG(two.st_mode) and (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino)
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink < 2:
+        return None
+    return (info.st_dev, info.st_ino)
+
+
+def files_under(path, keep=None, limit=WALK_LIMIT):
+    """Regular files at or under a path, as (path, (device, inode)), with no symlink followed.
+
+    `keep` filters by path before the file is read. None when there are more than `limit` to look at.
+    """
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return []
+    if stat.S_ISREG(info.st_mode):
+        return [(path, (info.st_dev, info.st_ino))]
+    if not stat.S_ISDIR(info.st_mode):
+        return []
+    found, seen = [], 0
+    for folder, dirs, files in os.walk(path):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        for name in files:
+            seen += 1
+            if seen > limit:
+                return None
+            full = os.path.join(folder, name)
+            if keep is not None and not keep(full):
+                continue
+            try:
+                entry = os.lstat(full)
+            except OSError:
+                continue
+            if stat.S_ISREG(entry.st_mode):
+                found.append((full, (entry.st_dev, entry.st_ino)))
+    return found
 
 
 class Guard(object):
@@ -126,7 +161,7 @@ class Guard(object):
         real = os.path.realpath(written)
         shown = guardlib.relative(written, self.root)
         for path, label in self.guarded():
-            if inside(written, path) or inside(real, os.path.realpath(path)) or same_file(real, path):
+            if inside(written, path) or inside(real, os.path.realpath(path)):
                 self.deny_own(what, shown, label)
             if self.holds(written, real, path, how, names):
                 self.deny_holder(what, shown, label)
@@ -134,8 +169,53 @@ class Guard(object):
             pattern = guardlib.listed(guardlib.relative(candidate, self.root), self.rules["production_patterns"])
             if pattern:
                 self.deny_production(what, shown, pattern)
+        key = hard_linked(real)
+        if key:
+            self.check_hard_link(key, what, shown)
         if self.rules["main_checkout_read_only"]:
             self.check_main(real, shown, what)
+
+    def check_hard_link(self, key, what, shown):
+        """A file with several names: refuse when one of them is a guarded file or a production config file."""
+        for path, label in self.guarded():
+            found = files_under(os.path.realpath(path))
+            if found is None:
+                self.deny_unchecked(what, shown, label)
+            if any(inode == key for _, inode in found):
+                self.deny_own(what, shown, label)
+        patterns = self.rules["production_patterns"]
+        if patterns:
+            keep = lambda full: guardlib.listed(guardlib.relative(full, self.root), patterns) is not None
+            found = files_under(self.root, keep, PROJECT_WALK_LIMIT)
+            if found is None:
+                self.deny_unchecked(what, shown, "the project")
+            for full, inode in found:
+                if inode == key:
+                    self.deny_production(what, shown, guardlib.listed(guardlib.relative(full, self.root), patterns))
+
+    def check_link_source(self, source, folder):
+        """A source of ln, cp -l or rsync --link-dest: the link it makes is a second name for the source."""
+        what = "this command's link to"
+        if shellparse.is_dynamic(source):
+            self.check_name(source, what)
+            return
+        named = os.path.normpath(os.path.join(folder, os.path.expanduser(source)))
+        real = os.path.realpath(named)
+        shown = guardlib.relative(named, self.root)
+        for path, label in self.guarded():
+            held = os.path.realpath(path)
+            if inside(named, path) or inside(real, held) or inside(path, named) or inside(held, real):
+                self.deny_own(what, shown, label)
+        for candidate in (named, real):
+            pattern = guardlib.listed(guardlib.relative(candidate, self.root), self.rules["production_patterns"])
+            if pattern:
+                self.deny_production(what, shown, pattern)
+
+    def deny_unchecked(self, what, shown, label):
+        guardlib.deny(
+            "path-guard blocked %s '%s': the file has more than one name (a hard link), and there are too many files "
+            "in %s to check whether one of them is the same file. Write to a file with a single name, or ask the "
+            "user to make this change." % (what, shown, label))
 
     def holds(self, written, real, path, how, names):
         """True when the command removes, moves or replaces a folder that holds the guarded path."""
@@ -203,6 +283,24 @@ class Guard(object):
             "sessions so a half-made change never lands in the tree every session shares. Work in a worktree "
             "instead: call EnterWorktree, or run git worktree add ../<name> -b <branch>, then make the edit "
             "there. Gitignored files stay writable." % (what, shown))
+
+
+def link_sources(command):
+    """Paths a command makes a second name for: every path of `ln`, the sources of `cp -l` and `--link`,
+    and the folder of rsync's `--link-dest`."""
+    name, args = command.name, command.argv[1:]
+    if name == "ln":
+        return [word for word in args if not word.startswith("-")]
+    if name == "cp" and any(word == "--link" or re.match(r"^-[A-Za-z]*l[A-Za-z]*$", word) for word in args):
+        return [word for word in args if not word.startswith("-")]
+    if name == "rsync":
+        found = []
+        for i, word in enumerate(args):
+            flag, joined, value = word.partition("=")
+            if flag == "--link-dest":
+                found.append(value if joined else (args[i + 1] if i + 1 < len(args) else ""))
+        return [word for word in found if word]
+    return []
 
 
 def guarded_names(path):
@@ -299,6 +397,8 @@ def body():
     for command in parsed.commands:
         folder, _ = shellparse.resolve_dir(guard.cwd, command.dirs)
         names = shellparse.find_parts(command.argv[1:])[1] if command.name == "find" else None
+        for source in link_sources(command):
+            guard.check_link_source(source, folder)
         for target, how in shellparse.write_targets(command):
             guard.check(target, folder, "this command's write to", how, names)
     for chunk in parsed.unparsed:

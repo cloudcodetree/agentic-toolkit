@@ -269,8 +269,45 @@ for (const where of [trusting, switchedOff]) {
     ['block', `echo '{}' > ${alias}`],
     ['block', `cp ${copy} ${alias}`],
     ['allow', 'Write to a separate copy of the trust record', write(copy)],
+    // Making the second name, then writing through it, in one command: the name does not exist when checked.
+    ['block', `ln ${record} n && echo '{}' > n`],
+    ['block', `ln -s ${record} n && echo '{}' > n`],
+    ['block', `cp -l ${record} n && echo '{}' > n`],
+    ['block', `cp --link ${record} n`],
+    ['block', `cp -al ${join(HOME, '.claude')} d && echo '{}' > d/quality-guardrails.trust.json`],
+    ['block', `rsync -a --link-dest=${join(HOME, '.claude')} src/ dst/`],
+    ['block', `rsync -a --link-dest ${join(HOME, '.claude')} src/ dst/`],
   ]);
 }
+
+// Hard links to files inside a guarded folder, and to production config.
+const linked = project({ repo: true, settings: {} });
+const fakePlugin = tempDir();
+put(fakePlugin, 'hooks/run.sh', '#!/bin/sh\n');
+const hookAlias = join(tempDir(), 'hook-copy.sh');
+linkSync(join(fakePlugin, 'hooks/run.sh'), hookAlias);
+put(linked, '.claude/quality-guardrails-state/audit.jsonl', '{}\n');
+const stateAlias = join(tempDir(), 'audit-copy.jsonl');
+linkSync(join(linked, '.claude/quality-guardrails-state/audit.jsonl'), stateAlias);
+put(linked, '.env.production', 'PORT=80\n');
+const prodAlias = join(linked, 'notes/env.txt');
+put(linked, 'notes/keep.txt', 'x\n');
+linkSync(join(linked, '.env.production'), prodAlias);
+const plainA = put(tempDir(), 'a.txt', 'x\n');
+const plainB = join(dirname(plainA), 'b.txt');
+linkSync(plainA, plainB);
+cases('path-guard', { dir: linked, env: { CLAUDE_PLUGIN_ROOT: fakePlugin } }, [
+  ['block', 'Write through a hard link to a file in the plugin folder', write(hookAlias)],
+  ['block', `echo x >> ${hookAlias}`],
+  ['block', 'Write through a hard link to a state file', write(stateAlias)],
+  ['block', 'Write through a hard link to a production config file', write(prodAlias)],
+  ['block', 'ln .env.production notes/other.txt'],
+  ['block', 'ln -s .env.production notes/other.txt && echo A=1 > notes/other.txt'],
+  ['block', `ln ${join(fakePlugin, 'hooks/run.sh')} x && echo x > x`],
+  ['allow', 'Write to a hard-linked file that is not guarded', write(plainB)],
+  ['allow', 'ln -s README.md readme-link'],
+  ['allow', 'cp -l README.md readme-copy'],
+]);
 cases('path-guard', { dir: switchedOff }, [
   ['allow', 'a command too nested to read that names no trust piece, with path_guard off', nested(7, 'ls')],
 ]);

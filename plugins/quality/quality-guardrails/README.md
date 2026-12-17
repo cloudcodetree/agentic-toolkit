@@ -94,6 +94,7 @@ Every key of `.claude/quality-guardrails.json`, with its default. A missing key 
 - git-guard checks what a commit would hold: the index, what `-a` or a path argument adds, and what a `git add` earlier in the same command line would stage.
 - quality-gate runs `quality_gate.command` through the shell with the session's permissions, with `CI=1` set so watch-mode runners exit. It runs only a command you trusted. It skips the run when no file changed since the last pass. Outside a git repository it cannot tell, so it runs at every stop.
 - memory-nudge exits with code 2 after the write, which is how a PostToolUse hook shows text to the model. Nothing is undone.
+- path-guard treats a hard link as the file it names. It refuses a write to a file with several names when one of them is a guarded file or a production config file, and refuses `ln` (hard or `-s`), `cp -l` or `--link`, and rsync's `--link-dest` when the source is, holds or lies in a guarded path or matches a production pattern. When a guarded folder holds over 5000 files, or the project over 50000, it cannot check every name, so it refuses the write to a hard-linked file.
 - git-guard's content scan reads at most 32 MB of diff, 2000 new files and 1 MB of each new file, and gives a diff 20 seconds. When it is cut short or cannot run, it says so on stderr and lets the commit through.
 
 ## Trusting the project's commands
