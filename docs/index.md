@@ -45,7 +45,7 @@ Back to the [hub](HOME.md).
 
 | Page | Entries | Newest |
 |---|---|---|
-| [Lessons](lessons.md) | 14 | 2026-12-16 |
+| [Lessons](lessons.md) | 15 | 2026-12-18 |
 
 ## Unverified claims
 
