@@ -25,10 +25,10 @@ The material under `research/` comes with rules: read [Rules for this material](
 
 ## Open actions
 
-- [ ] Run `guardrails-trust --yes` once in your own terminal in each project that uses `quality-guardrails`, and type `yes`. Until then its stop-time test gate warns and skips (maintainer, added 2026-12-17)
+- [ ] Run `guardrails-trust --yes` once in your own terminal in the main checkout of each project that uses `quality-guardrails`, and type `yes`. Its worktrees take that trust once the installed plugin holds #13. Until then the stop-time test gate warns and skips (maintainer, added 2026-12-17)
 - [ ] A `tools/harvest` lint rule that flags `writeFileSync`, `copyFileSync` or `appendFileSync` in a plugin script with no lstat, `wx` or `O_NOFOLLOW`. The three plugins that write files carry `bin/lib/safe-write.mjs` (maintainer, added 2026-12-17)
 - [ ] When the marketplace changes, move each project's `extraKnownMarketplaces` pin to the new commit. A project keeps the plugins of the commit it pins (maintainer, added 2026-12-07)
-- [ ] Close the plugin gaps the migrations found, all in `quality-guardrails` or `quality-ci-gates`, which need a session started with `GUARDRAILS_UNLOCK=1` for the first: a guard for network calls to restricted domains; path-guard treating a nested repo as part of the main checkout; session-context running project commands; worktree-start for a nested repo and a per-prompt notice that main changed (maintainer, added 2026-12-06)
+- [ ] Close the plugin gaps the migrations found, all in `quality-guardrails` or `quality-ci-gates`: a guard for network calls to restricted domains; path-guard treating a nested repo as part of the main checkout; session-context running project commands; worktree-start for a nested repo and a per-prompt notice that main changed (maintainer, added 2026-12-06)
 - [ ] `engineering-feature-delivery` watch-upstream: a setting for a project-owned refresh command and its own knowledge-base format (maintainer, added 2026-12-06)
 - [ ] Eight research pages carry `attribution: page`: their method notes name the whole source set, but 125 list items have no citation of their own. Cite those items, then drop the line (maintainer, added 2026-12-06)
 
