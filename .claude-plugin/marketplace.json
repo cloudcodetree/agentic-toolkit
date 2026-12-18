@@ -26,7 +26,7 @@
       "name": "content-ai-video",
       "source": "./plugins/content/content-ai-video",
       "description": "Make a short film or video with AI image and video generators: script, storyboard, consistent characters, keyframes, animation and edit, with continuity and budget checks.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "content"
     },
     {
@@ -40,7 +40,7 @@
       "name": "content-personal-website",
       "source": "./plugins/content/content-personal-website",
       "description": "Build and run a personal website - blog, project portfolio, tutorials and resume - published from Markdown as a fast, secure, cheap static site, with one-command publishing, feeds, search and optional edge hosting.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "category": "content"
     },
     {
@@ -54,7 +54,7 @@
       "name": "engineering-cross-platform-app",
       "source": "./plugins/engineering/engineering-cross-platform-app",
       "description": "Build one app for iPhone, Android, Mac, Windows, Linux and the web from one codebase, and ship it to the app stores with store-readiness checks.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "engineering"
     },
     {
@@ -68,7 +68,7 @@
       "name": "engineering-feature-delivery",
       "source": "./plugins/engineering/engineering-feature-delivery",
       "description": "Plan, build, debug and test features: architecture, test-first plans, builder roles, and the loop from spec to working code.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "engineering"
     },
     {
@@ -96,7 +96,7 @@
       "name": "quality-ci-gates",
       "source": "./plugins/quality/quality-ci-gates",
       "description": "Git hooks and CI checks that stop bad commits and pushes: secrets, licences, untested changes, code that grows too long, plus an AI review before every push, and a separate worktree for every Claude session.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "category": "quality"
     },
     {
@@ -110,14 +110,14 @@
       "name": "quality-e2e-testing",
       "source": "./plugins/quality/quality-e2e-testing",
       "description": "End-to-end test your web app in a real browser from plain JSON scenarios, have Claude judge every checkpoint screenshot, and get one self-contained HTML report with a video of each run.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "quality"
     },
     {
       "name": "quality-guardrails",
       "source": "./plugins/quality/quality-guardrails",
       "description": "Safety hooks for Claude Code: block secrets in files, force-pushes, skipped checks, production config edits and runaway token spend, and show the session state at start.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "quality"
     }
   ]

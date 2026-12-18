@@ -12,6 +12,7 @@ Every plugin in this folder follows these rules. They keep the pieces uniform, g
 - A plugin stands alone. A piece calls only agents, skills and scripts in its own plugin. Where another plugin would help, say "if the `<name>` plugin is installed" and give the fallback.
 - Layout: `.claude-plugin/plugin.json`, `README.md`, then any of `agents/`, `skills/<name>/SKILL.md`, `commands/`, `workflows/`, `hooks/`, `bin/`, `templates/`, `tests/`. No subfolders inside `agents/` or `commands/`.
 - `plugin.json` holds `name`, `version`, `description` and `author`. The description is one sentence that says what the plugin is for, in the words a searcher would use.
+- A pull request that changes a plugin raises its `version`, then runs `pnpm marketplace`. An installed copy is kept per version, so `claude plugin update` skips a change that keeps the old one.
 - `README.md` holds a one-paragraph purpose, the install line, a table of every piece with a one-line use, and any setup the project needs.
 
 ## Three ways a plugin reaches a project

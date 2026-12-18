@@ -2,7 +2,7 @@
 kind: lessons
 owner: maintainer
 status: current
-last_verified: 2026-12-16
+last_verified: 2026-12-18
 ---
 
 # Lessons
@@ -20,6 +20,12 @@ Entry shape:
 - **Lesson:** the general rule, written so it applies next time.
 - **Changed:** the spoke, rule, check or test that now carries it, as a link.
 ```
+
+## 2026-12-18: A plugin change that keeps its version never reaches an installed copy
+
+- **What happened:** fifteen merged commits changed `quality-guardrails` at version 0.1.0. A marketplace update fetched them, but the copy that runs, in `~/.claude/plugins/cache/agentic-toolkit/quality-guardrails/0.1.0`, still had no trust code. Six other plugins were stale the same way.
+- **Lesson:** an installed plugin is kept per version. Raise the version in the pull request that changes the plugin.
+- **Changed:** [plugins/CONVENTIONS.md](../plugins/CONVENTIONS.md#plugins) now asks for it. The seven changed plugins were raised one minor version.
 
 ## 2026-12-16: A pull request that changes how the terms list is read needs the secret changed first
 
